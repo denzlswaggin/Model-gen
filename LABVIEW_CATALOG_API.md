@@ -93,46 +93,82 @@ this before modifying `Main.vi`.**
 
 ## 5. Wire the UI
 
-### `Init` / startup
+> ### Put the work in STATES, not in the event cases
+>
+> The UI must be built identically at startup and after a user click. The
+> tempting way to achieve that is to have `Init` fire the events itself with
+> the `Value (Signaling)` property. **Do not do this — it deadlocks.**
+>
+> With front-panel locking on (the default for a Value Change case), writing
+> `Value (Signaling)` blocks until that event case has *finished executing*.
+> The event structure lives in the `Idle` case, which cannot run until `Init`
+> completes, and `Init` cannot complete until the event is handled. The VI
+> hangs in `Init` with a frozen front panel.
+>
+> So: give the work its own states, and let each event case do nothing but
+> choose the next state. One code path, no events generated from code.
+>
+>     Init -> Refresh Parts -> Refresh Guide -> Idle
+
+### State: `Init`
 
 1. Open Python Session → shift register.
 2. `Catalog Query.vi("list_categories")` → **Spreadsheet String To Array**
    (type: 1D String array) → **Category** property node → `Strings[]`.
-3. Set Category `Value` to element 0, `Category Index` = 0.
-4. Fall through into the category-change logic below so the UI is fully built
-   before `Idle`.
+3. Set Category `Value` to element 0 — **plain `Value`, never
+   `Value (Signaling)`**. Add it as a second terminal *below* `Strings[]` on
+   the same property node, so the list is guaranteed to be written first.
+4. Next state → `Refresh Parts`.
 
-### Event: `Category` Value Change
+### State: `Refresh Parts`
 
-1. `Catalog Query.vi("list_parts", <category string>)` →
-   **Spreadsheet String To Array** with **delimiter = Tab**, type **2D String
+Entered from `Init` and from the `Category` event.
+
+1. Read the **Category** control → `Catalog Query.vi("list_parts", <category>)`
+   → **Spreadsheet String To Array** with **delimiter = Tab**, type **2D String
    array**.
 2. **Index Array** on the *column* dimension:
    - column 0 → part **ids** — keep this array in the shift register
    - column 1 → part **labels** → **Select Part** property node → `Strings[]`
-3. Set Select Part `Value` to label 0, `Part Index` = 0.
-4. Fall through to the part-change logic.
+3. Set Select Part `Value` to label 0 (plain `Value`), and put `ids[0]` into
+   the current-part-id shift register.
+4. Next state → `Refresh Guide`.
 
 > Display column 1, send column 0. Renaming "Hex Bolt" must never change what
 > Python receives.
 
-### Event: `Select Part` Value Change
+### State: `Refresh Guide`
 
-1. `Search 1D Array` on the labels array with the combo box's new value →
-   `Part Index`. (A combo box's value is a *string*, not an index.)
-2. `Index Array(ids, Part Index)` → **current part id** → shift register.
-3. `Catalog Query.vi("get_part_ui", <part id>)` → Spreadsheet String To Array,
+Entered from `Refresh Parts` and from the `Select Part` event.
+
+1. Read the current part id from the shift register.
+2. `Catalog Query.vi("get_part_ui", <part id>)` → Spreadsheet String To Array,
    Tab delimiter → 2D String array.
-4. **Index Array** on the column dimension:
+3. **Index Array** on the column dimension:
    - column 0 → **Parameter guide** indicator
    - column 1 → **Measurements** control (prefilled with valid defaults)
-5. **Number of Rows** property on **both** arrays = number of rows returned
+4. **Number of Rows** property on **both** arrays = number of rows returned
    (`Array Size` of the 2D array, first dimension).
+5. Next state → `Idle`.
 
-Step 5 is the answer to "hide the unused inputs": you cannot hide individual
+Step 4 is the answer to "hide the unused inputs": you cannot hide individual
 elements of a LabVIEW array — the array is one control — so you shrink how many
 rows are *visible*. A 2-parameter bolt shows 2 rows; the 12-parameter shoulder
 screw shows 12.
+
+### The two event cases become one-liners
+
+Because the work now lives in states, the event cases only choose where to go:
+
+- **`Category` Value Change** → next state = `Refresh Parts`. Nothing else.
+- **`Select Part` Value Change** → `Search 1D Array` on the labels array with
+  the combo box's new value gives `Part Index` (a combo box's value is a
+  *string*, not an index); `Index Array(ids, Part Index)` gives the current
+  part id → shift register; next state = `Refresh Guide`.
+
+Guard the id with **`Empty String/Path?`** and skip straight back to `Idle` when
+it is empty. `Index Array` silently returns `""` for an empty or out-of-range
+array instead of erroring, and that `""` is otherwise passed to Python.
 
 ### `Validate` state
 
@@ -175,7 +211,17 @@ disagree with what FreeCAD would have done.
 - **Set `Strings[]` before `Value`.** A combo box with *Allow Undefined Values*
   off rejects a `Value` that isn't in its current list.
 - **Write `Value`, never `Value (Signaling)`** when populating from the diagram.
-  `Value (Signaling)` re-triggers your own Value Change case — infinite loop.
+  Two separate hazards: signalling a control from its own event case is an
+  infinite loop, and signalling from *another state of the same loop* (e.g. to
+  bootstrap the UI from `Init`) **deadlocks** — the property write waits for the
+  event case to finish, but the event structure is in `Idle` and cannot run
+  until `Init` completes. The VI hangs in `Init` with a frozen front panel.
+  Use states, not generated events (Section 5).
+- **Add `Value` as a second terminal below `Strings[]` on the same property
+  node.** Terminals execute top-to-bottom, so this guarantees the list is
+  written before the value. Two *separate* property nodes have no dataflow
+  ordering, and a combo box with *Allow Undefined Values* off rejects a value
+  that isn't in its list yet.
 - **Spreadsheet String To Array needs the Tab delimiter wired explicitly** for
   the 2-column calls. Its default is a comma, which would give you one column.
 - **The Python Node uses your *system* Python 3.11**, not FreeCAD's. That's
