@@ -377,6 +377,124 @@
               "guide": "6. Number of bolts"
             }
           ]
+        },
+        {
+          "id": "pillow_block",
+          "label": "Pillow Block Bearing Housing",
+          "drawing": false,
+          "param_count": 10,
+          "params": [
+            {
+              "name": "bore_diameter",
+              "label": "Bearing seat bore (bearing OD)",
+              "type": "float",
+              "unit": "mm",
+              "default": "52.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Bearing seat bore (bearing OD) [mm]"
+            },
+            {
+              "name": "boss_diameter",
+              "label": "Body outer diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "78.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Body outer diameter [mm]"
+            },
+            {
+              "name": "center_height",
+              "label": "Shaft centre height",
+              "type": "float",
+              "unit": "mm",
+              "default": "48.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "3. Shaft centre height [mm]"
+            },
+            {
+              "name": "housing_width",
+              "label": "Housing width (along shaft)",
+              "type": "float",
+              "unit": "mm",
+              "default": "34.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "4. Housing width (along shaft) [mm]"
+            },
+            {
+              "name": "base_length",
+              "label": "Base length",
+              "type": "float",
+              "unit": "mm",
+              "default": "130.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "5. Base length [mm]"
+            },
+            {
+              "name": "base_thickness",
+              "label": "Base thickness",
+              "type": "float",
+              "unit": "mm",
+              "default": "15.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "6. Base thickness [mm]"
+            },
+            {
+              "name": "pillar_width",
+              "label": "Pillar width",
+              "type": "float",
+              "unit": "mm",
+              "default": "56.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "7. Pillar width [mm]"
+            },
+            {
+              "name": "bolt_hole_diameter",
+              "label": "Mounting hole diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "13.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "8. Mounting hole diameter [mm]"
+            },
+            {
+              "name": "bolt_spacing",
+              "label": "Mounting hole spacing",
+              "type": "float",
+              "unit": "mm",
+              "default": "95.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "9. Mounting hole spacing [mm]"
+            },
+            {
+              "name": "bolt_slot_length",
+              "label": "Mounting slot length",
+              "type": "float",
+              "unit": "mm",
+              "default": "18.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "10. Mounting slot length [mm]"
+            }
+          ]
         }
       ]
     },
