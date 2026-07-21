@@ -222,6 +222,14 @@ disagree with what FreeCAD would have done.
   written before the value. Two *separate* property nodes have no dataflow
   ordering, and a combo box with *Allow Undefined Values* off rejects a value
   that isn't in its list yet.
+- **Turn OFF "Use Default If Unwired" on every state-machine output tunnel.**
+  This is the single nastiest trap in this design. Any state that reads a
+  shift register but forgets to wire it across to its output tunnel will, with
+  that option enabled, silently emit an empty string - wiping the part id or
+  the ids array with no error at all. With the option off, LabVIEW breaks the
+  run arrow and names every offending case, turning silent state loss into a
+  compile-time error. Hollow-looking tunnels in a printed diagram are the
+  giveaway that it is enabled.
 - **Spreadsheet String To Array needs the Tab delimiter wired explicitly** for
   the 2-column calls. Its default is a comma, which would give you one column.
 - **The Python Node uses your *system* Python 3.11**, not FreeCAD's. That's
