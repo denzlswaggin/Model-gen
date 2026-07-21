@@ -222,14 +222,20 @@ disagree with what FreeCAD would have done.
   written before the value. Two *separate* property nodes have no dataflow
   ordering, and a combo box with *Allow Undefined Values* off rejects a value
   that isn't in its list yet.
-- **Turn OFF "Use Default If Unwired" on every state-machine output tunnel.**
-  This is the single nastiest trap in this design. Any state that reads a
-  shift register but forgets to wire it across to its output tunnel will, with
-  that option enabled, silently emit an empty string - wiping the part id or
-  the ids array with no error at all. With the option off, LabVIEW breaks the
-  run arrow and names every offending case, turning silent state loss into a
-  compile-time error. Hollow-looking tunnels in a printed diagram are the
-  giveaway that it is enabled.
+- **Turn OFF "Use Default If Unwired" on every output tunnel — on the state
+  case structure AND on the event structure.** This is the single nastiest trap
+  in this design, and the two structures have *separate* sets of tunnels:
+  fixing the state machine does nothing for the event cases nested inside
+  `Idle`. Any case that reads a shift register but forgets to wire it across
+  will, with that option enabled, silently emit an empty string - wiping the
+  part id or the ids array with no error at all. A case can compute the right
+  value, transition to the right state, and still destroy the data on its way
+  out. With the option off, LabVIEW breaks the run arrow and names every
+  offending case, turning silent state loss into a compile-time error. Hollow
+  tunnels in a printed diagram are the giveaway that it is still enabled.
+- **Every event case must pass the shift registers through**, including the
+  ones that "do nothing" (Timeout, Exit). An event case that only sets the next
+  state still has to wire the data tunnels straight across.
 - **Spreadsheet String To Array needs the Tab delimiter wired explicitly** for
   the 2-column calls. Its default is a comma, which would give you one column.
 - **The Python Node uses your *system* Python 3.11**, not FreeCAD's. That's
