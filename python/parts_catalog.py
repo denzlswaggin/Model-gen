@@ -221,6 +221,18 @@ CATALOG = {
 
 def get_part(part_id):
     """Return the catalog entry for part_id, or raise a helpful ValueError."""
+    # An empty id is a distinct and very common failure, worth naming
+    # explicitly: LabVIEW's Index Array does NOT error when the array is empty
+    # or the index is out of range - it silently returns the element default,
+    # which for a string array is "". So an empty id almost always means the
+    # caller indexed an ids array that was never populated, not a typo.
+    if part_id is None or not str(part_id).strip():
+        raise ValueError(
+            "Part id is empty. The caller indexed an empty or out-of-range "
+            "array: in LabVIEW, Index Array returns \"\" instead of erroring "
+            "when the array is empty, so check that the part-ids array was "
+            "actually populated before this call."
+        )
     try:
         return CATALOG[part_id]
     except KeyError:
