@@ -1,0 +1,668 @@
+{
+  "version": 1,
+  "source": "parts_catalog.py",
+  "categories": [
+    {
+      "name": "Fasteners",
+      "parts": [
+        {
+          "id": "hex_bolt",
+          "label": "Hex Bolt",
+          "drawing": false,
+          "param_count": 2,
+          "params": [
+            {
+              "name": "thread_size",
+              "label": "Thread size",
+              "type": "enum",
+              "unit": "",
+              "default": "M8",
+              "options": [
+                "M4",
+                "M5",
+                "M6",
+                "M8",
+                "M10"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "1. Thread size (M4|M5|M6|M8|M10)"
+            },
+            {
+              "name": "bolt_length",
+              "label": "Bolt length",
+              "type": "float",
+              "unit": "mm",
+              "default": "30.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Bolt length [mm]"
+            }
+          ]
+        },
+        {
+          "id": "socket_screw",
+          "label": "Socket Head Cap Screw (DIN 912)",
+          "drawing": false,
+          "param_count": 2,
+          "params": [
+            {
+              "name": "thread_size",
+              "label": "Thread size",
+              "type": "enum",
+              "unit": "",
+              "default": "M8",
+              "options": [
+                "M4",
+                "M5",
+                "M6",
+                "M8",
+                "M10"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "1. Thread size (M4|M5|M6|M8|M10)"
+            },
+            {
+              "name": "screw_length",
+              "label": "Screw length",
+              "type": "float",
+              "unit": "mm",
+              "default": "30.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Screw length [mm]"
+            }
+          ]
+        },
+        {
+          "id": "precision_shoulder_screw",
+          "label": "Precision Shoulder Screw (ISO 7379)",
+          "drawing": true,
+          "param_count": 12,
+          "params": [
+            {
+              "name": "d",
+              "label": "Thread diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "6.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Thread diameter [mm]"
+            },
+            {
+              "name": "b",
+              "label": "Thread length",
+              "type": "float",
+              "unit": "mm",
+              "default": "11.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Thread length [mm]"
+            },
+            {
+              "name": "ds",
+              "label": "Shoulder diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "8.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "3. Shoulder diameter [mm]"
+            },
+            {
+              "name": "l",
+              "label": "Shoulder length",
+              "type": "float",
+              "unit": "mm",
+              "default": "20.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "4. Shoulder length [mm]"
+            },
+            {
+              "name": "dk",
+              "label": "Head diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "13.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "5. Head diameter [mm]"
+            },
+            {
+              "name": "k",
+              "label": "Head height",
+              "type": "float",
+              "unit": "mm",
+              "default": "5.5",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "6. Head height [mm]"
+            },
+            {
+              "name": "s",
+              "label": "Hex socket across flats",
+              "type": "float",
+              "unit": "mm",
+              "default": "4.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "7. Hex socket across flats [mm]"
+            },
+            {
+              "name": "t",
+              "label": "Hex socket depth",
+              "type": "float",
+              "unit": "mm",
+              "default": "2.5",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "8. Hex socket depth [mm]"
+            },
+            {
+              "name": "r1",
+              "label": "Undercut radius",
+              "type": "float",
+              "unit": "mm",
+              "default": "0.25",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "9. Undercut radius [mm]"
+            },
+            {
+              "name": "g1",
+              "label": "Undercut width under head",
+              "type": "float",
+              "unit": "mm",
+              "default": "0.5",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "10. Undercut width under head [mm]"
+            },
+            {
+              "name": "g2",
+              "label": "Thread undercut length",
+              "type": "float",
+              "unit": "mm",
+              "default": "1.5",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "11. Thread undercut length [mm]"
+            },
+            {
+              "name": "chamf",
+              "label": "End chamfer",
+              "type": "float",
+              "unit": "mm",
+              "default": "0.75",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "12. End chamfer [mm]"
+            }
+          ]
+        },
+        {
+          "id": "spacer",
+          "label": "Spacer / Washer",
+          "drawing": false,
+          "param_count": 3,
+          "params": [
+            {
+              "name": "inner_diameter",
+              "label": "Inner diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "8.4",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Inner diameter [mm]"
+            },
+            {
+              "name": "outer_diameter",
+              "label": "Outer diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "16.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Outer diameter [mm]"
+            },
+            {
+              "name": "thickness",
+              "label": "Thickness",
+              "type": "float",
+              "unit": "mm",
+              "default": "1.6",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "3. Thickness [mm]"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Shafts & Flanges",
+      "parts": [
+        {
+          "id": "hridel",
+          "label": "Shaft with Flange",
+          "drawing": false,
+          "param_count": 3,
+          "params": [
+            {
+              "name": "flange_radius",
+              "label": "Flange radius",
+              "type": "float",
+              "unit": "mm",
+              "default": "20.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Flange radius [mm]"
+            },
+            {
+              "name": "shaft_radius",
+              "label": "Shaft radius",
+              "type": "float",
+              "unit": "mm",
+              "default": "8.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Shaft radius [mm]"
+            },
+            {
+              "name": "shaft_height",
+              "label": "Shaft height",
+              "type": "float",
+              "unit": "mm",
+              "default": "60.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "3. Shaft height [mm]"
+            }
+          ]
+        },
+        {
+          "id": "flange",
+          "label": "Circular Flange",
+          "drawing": false,
+          "param_count": 6,
+          "params": [
+            {
+              "name": "outer_diameter",
+              "label": "Outer diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "100.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Outer diameter [mm]"
+            },
+            {
+              "name": "bore_diameter",
+              "label": "Bore diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "40.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Bore diameter [mm]"
+            },
+            {
+              "name": "thickness",
+              "label": "Thickness",
+              "type": "float",
+              "unit": "mm",
+              "default": "10.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "3. Thickness [mm]"
+            },
+            {
+              "name": "bolt_circle_diameter",
+              "label": "Bolt circle diameter (PCD)",
+              "type": "float",
+              "unit": "mm",
+              "default": "75.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "4. Bolt circle diameter (PCD) [mm]"
+            },
+            {
+              "name": "bolt_hole_diameter",
+              "label": "Bolt hole diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "9.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "5. Bolt hole diameter [mm]"
+            },
+            {
+              "name": "num_bolts",
+              "label": "Number of bolts",
+              "type": "int",
+              "unit": "",
+              "default": "4",
+              "options": [],
+              "min": 1.0,
+              "max": 100.0,
+              "guide": "6. Number of bolts"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Gears & Pulleys",
+      "parts": [
+        {
+          "id": "spur_gear",
+          "label": "Spur Gear",
+          "drawing": false,
+          "param_count": 4,
+          "params": [
+            {
+              "name": "module",
+              "label": "Module (tooth size)",
+              "type": "float",
+              "unit": "mm",
+              "default": "2.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Module (tooth size) [mm]"
+            },
+            {
+              "name": "num_teeth",
+              "label": "Number of teeth",
+              "type": "int",
+              "unit": "",
+              "default": "24",
+              "options": [],
+              "min": 3.0,
+              "max": 500.0,
+              "guide": "2. Number of teeth"
+            },
+            {
+              "name": "thickness",
+              "label": "Thickness",
+              "type": "float",
+              "unit": "mm",
+              "default": "10.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "3. Thickness [mm]"
+            },
+            {
+              "name": "bore_diameter",
+              "label": "Bore diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "10.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "4. Bore diameter [mm]"
+            }
+          ]
+        },
+        {
+          "id": "v_belt_pulley",
+          "label": "V-Belt Pulley",
+          "drawing": true,
+          "param_count": 10,
+          "params": [
+            {
+              "name": "d_out",
+              "label": "Outer diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "100.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Outer diameter [mm]"
+            },
+            {
+              "name": "w_pulley",
+              "label": "Pulley width",
+              "type": "float",
+              "unit": "mm",
+              "default": "20.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Pulley width [mm]"
+            },
+            {
+              "name": "v_angle",
+              "label": "V-groove angle",
+              "type": "float",
+              "unit": "deg",
+              "default": "34.0",
+              "options": [],
+              "min": 1.0,
+              "max": 179.0,
+              "guide": "3. V-groove angle [deg]"
+            },
+            {
+              "name": "v_depth",
+              "label": "V-groove depth",
+              "type": "float",
+              "unit": "mm",
+              "default": "8.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "4. V-groove depth [mm]"
+            },
+            {
+              "name": "v_width",
+              "label": "V-groove width at rim",
+              "type": "float",
+              "unit": "mm",
+              "default": "13.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "5. V-groove width at rim [mm]"
+            },
+            {
+              "name": "d_hub",
+              "label": "Hub diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "40.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "6. Hub diameter [mm]"
+            },
+            {
+              "name": "l_hub",
+              "label": "Hub protrusion",
+              "type": "float",
+              "unit": "mm",
+              "default": "10.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "7. Hub protrusion [mm]"
+            },
+            {
+              "name": "d_bore",
+              "label": "Bore diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "20.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "8. Bore diameter [mm]"
+            },
+            {
+              "name": "key_w",
+              "label": "Keyway width",
+              "type": "float",
+              "unit": "mm",
+              "default": "6.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "9. Keyway width [mm]"
+            },
+            {
+              "name": "key_h",
+              "label": "Keyway height above bore",
+              "type": "float",
+              "unit": "mm",
+              "default": "2.8",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "10. Keyway height above bore [mm]"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Enclosures",
+      "parts": [
+        {
+          "id": "l_bracket",
+          "label": "L-Bracket",
+          "drawing": false,
+          "param_count": 4,
+          "params": [
+            {
+              "name": "length",
+              "label": "Length",
+              "type": "float",
+              "unit": "mm",
+              "default": "60.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Length [mm]"
+            },
+            {
+              "name": "width",
+              "label": "Width",
+              "type": "float",
+              "unit": "mm",
+              "default": "40.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Width [mm]"
+            },
+            {
+              "name": "height",
+              "label": "Height",
+              "type": "float",
+              "unit": "mm",
+              "default": "60.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "3. Height [mm]"
+            },
+            {
+              "name": "thickness",
+              "label": "Thickness",
+              "type": "float",
+              "unit": "mm",
+              "default": "5.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "4. Thickness [mm]"
+            }
+          ]
+        },
+        {
+          "id": "housing",
+          "label": "Box Housing",
+          "drawing": false,
+          "param_count": 4,
+          "params": [
+            {
+              "name": "outer_length",
+              "label": "Outer length",
+              "type": "float",
+              "unit": "mm",
+              "default": "80.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Outer length [mm]"
+            },
+            {
+              "name": "outer_width",
+              "label": "Outer width",
+              "type": "float",
+              "unit": "mm",
+              "default": "60.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "2. Outer width [mm]"
+            },
+            {
+              "name": "total_height",
+              "label": "Total height",
+              "type": "float",
+              "unit": "mm",
+              "default": "40.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "3. Total height [mm]"
+            },
+            {
+              "name": "wall_thickness",
+              "label": "Wall thickness",
+              "type": "float",
+              "unit": "mm",
+              "default": "4.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "4. Wall thickness [mm]"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+# --- Generated CAD output ---------------------------------------------
+# Every one of these is reproducible by running the generator, and they
+# total ~6 MB of binary that git cannot diff. Keep them out of history.
+# To pin a specific reference model anyway:  git add -f model_foo.stl
+*.stl
+*.step
+*.stp
+*.pdf
+
+# --- Python -----------------------------------------------------------
+__pycache__/
+*.py[cod]
+
+# NOTE: python/parts_config.json is GENERATED but intentionally NOT
+# ignored. It is small, text, diffable, and LabVIEW reads it at runtime,
+# so committing it keeps the app runnable straight from a clone and makes
+# catalog changes reviewable in the diff.
+
+# --- LabVIEW local / machine-specific state ---------------------------
+# .lvlps  = per-user project settings
+# .aliases = VI Server target addresses (contains a LAN IP - do not commit)
+# *.UserState = local window/panel state
+*.lvlps
+*.aliases
+.*.UserState/
+
+# LabVIEW build artifacts and recovery files
+builds/
+*.lvbuild
+*~
+*.vi.bak
+*.ctl.bak
+
+# --- Claude Code ------------------------------------------------------
+# settings.local.json is per-user. A shared .claude/settings.json, if you
+# ever add one, stays tracked.
+.claude/settings.local.json
+
+# --- OS ---------------------------------------------------------------
+Thumbs.db
+desktop.ini
+.DS_Store

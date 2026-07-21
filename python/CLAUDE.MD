@@ -1,0 +1,68 @@
+\# Project Context: LabVIEW-FreeCAD Parametric Generator
+
+
+
+\## 1. Project Overview
+
+This project is a Model-Driven Engineering application. It uses \*\*LabVIEW\*\* as the frontend UI to capture geometric parameters from the user and passes them to a \*\*Python backend\*\* running the \*\*FreeCAD API\*\*. The backend mathematically generates 3D CAD models (STEP/STL) and automated 2D technical drawings (PDF blueprints) for industrial parts (fasteners, gears, pulleys, flanges).
+
+
+
+\## 2. Architecture \& File Structure
+
+\*   \*\*Frontend:\*\* LabVIEW handles user input and calls Python via command line (passing parameters as string arguments).
+
+\*   \*\*`freecad\_worker.py`:\*\* The main dispatcher script. It parses CLI arguments, routes them to the correct part-generation function, and triggers exports.
+
+\*   \*\*Generator Libraries:\*\*
+
+&#x20;   \*   `lib\_fasteners.py`: Screws, bolts, spacers, shoulder screws.
+
+&#x20;   \*   `lib\_gears.py`: Spur gears, V-belt pulleys, etc.
+
+&#x20;   \*   `lib\_flanges.py`: Flanges and housings.
+
+\*   \*\*`lib\_techdraw.py`:\*\* Handles the 2D blueprint generation using FreeCAD's TechDraw module.
+
+\*   \*\*`core\_tools.py`:\*\* Contains shared utilities (e.g., STL/STEP export functions, `EPS` constant).
+
+
+
+\## 3. Strict FreeCAD API Rules (Crucial)
+
+When writing or modifying FreeCAD Python code for this project, you MUST adhere to the following rules discovered during development:
+
+
+
+\### A. Boolean Operations \& Tolerances
+
+\*   \*\*Never cut exact flush surfaces.\*\* When using `cut()` or `fuse()` with overlapping faces, always use the `EPS` variable (imported from `core\_tools`) to slightly extend the cutting tool. This prevents zero-thickness graphical artifacts.
+
+&#x20;   \*   \*Example:\* `bore = Part.makeCylinder(radius, thickness + 2 \* EPS)` then `bore.translate(FreeCAD.Vector(0, 0, -EPS))`
+
+
+
+\### B. TechDraw Layout \& Rendering
+
+\*   \*\*Assign coordinates ONLY AFTER adding the view.\*\* FreeCAD's TechDraw silently ignores `X` and `Y` assignments if they are set before `page.addView()`. 
+
+&#x20;   \*   \*Correct:\* `page.addView(front\_view); front\_view.X = 130; front\_view.Y = 110`
+
+\*   \*\*GUI is mandatory for PDF export.\*\* TechDraw uses Qt for PDF rendering. `FreeCADGui.showMainWindow()` must be initialized before generating drawings.
+
+\*   \*\*Template Paths on Windows:\*\* FreeCAD's TechDraw `Template` property strictly requires forward slashes (`/`). Always run `.replace('\\\\', '/')` on template paths, even on Windows, otherwise the page will render completely blank.
+
+
+
+\### C. General Coding Conventions
+
+\*   Use standard mathematical logic (trigonometry, vectors) to build profiles in the `Part` module, then use `.revolve()` or `.extrude()`. Avoid overusing the `Sketcher` module via Python as it is brittle.
+
+\*   Always end boolean parts with `part.sewShape()` and `part.removeSplitter()` to ensure a clean geometry for STEP export.
+
+
+
+\## 4. Current Goal
+
+Continue building ready-to-use, fully parameterized industrial components and their corresponding 2D engineering blueprints. Ensure seamless data passing from LabVIEW to Python.
+
