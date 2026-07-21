@@ -1,0 +1,198 @@
+# Implementing the Dynamic UI via the Python Node
+
+**This is the chosen implementation path.** The JSON-file alternative is
+documented in `LABVIEW_DYNAMIC_UI.md`; you do not need it.
+
+You build **one new subVI** containing **one Python Node**. That is the entire
+LabVIEW-side infrastructure. No typedefs, no JSON parsing, no case structure.
+
+---
+
+## 1. Why this works
+
+`python\labview_api.py` and `python\parts_catalog.py` import **only the Python
+standard library** — no FreeCAD. So they load directly inside LabVIEW's own
+Python 3.11 session, in-process, with no external interpreter.
+
+(FreeCAD is still launched as a separate 64-bit process for the actual modelling,
+exactly as today. Only the *UI metadata* comes through the Python Node.)
+
+Everything returns a "spreadsheet string": rows split by `\n`, columns by TAB.
+LabVIEW turns any of it into an array with a single **Spreadsheet String To
+Array** node.
+
+## 2. The four calls
+
+All routed through one dispatcher, `labview_api.query(function, arg1, arg2)`:
+
+| Call | Returns |
+| --- | --- |
+| `query("list_categories")` | `Fasteners`⏎`Shafts & Flanges`⏎`Gears & Pulleys`⏎`Enclosures` |
+| `query("list_parts", "Enclosures")` | `l_bracket`⇥`L-Bracket`⏎`housing`⇥`Box Housing` |
+| `query("get_part_ui", "spur_gear")` | `1. Module (tooth size) [mm]`⇥`2.0`⏎`2. Number of teeth`⇥`24`⏎… |
+| `query("validate", "spur_gear", "2\n1\n10\n10")` | `Number of teeth: 1 is outside 3..500` |
+
+`validate` returns an **empty string when everything is valid** — LabVIEW just
+tests for empty, no error codes to decode.
+
+None of these ever end with a trailing newline. That is deliberate: a trailing
+newline would make Spreadsheet String To Array emit one extra empty row and
+desynchronise your guide array from your Measurements array.
+
+---
+
+## 3. Build `Catalog Query.vi` (the only new VI)
+
+Clone the structure already working in `Model Generator.vi`.
+
+**Connector pane:** `function` (String), `arg1` (String), `arg2` (String),
+`session in`, `error in` → `result` (String), `session out`, `error out`.
+
+**Block diagram:**
+
+1. **Python Node** (Connectivity » Python palette).
+2. **module path** — build it the same way `Model Generator.vi` locates
+   `main_generator.py`:
+   `Current VI's Path` → `Strip Path` → `Build Path` (`python`) →
+   `Build Path` (`labview_api.py`).
+3. **function name** — the string constant `query`.
+4. Right-click the node → **Add Parameter** three times. Wire `function`,
+   `arg1`, `arg2` in that order.
+5. **return type** — wire an **empty String constant** to the return-type
+   terminal so the node returns a String.
+6. Wire `session in`/`session out` and `error in`/`error out` straight through.
+
+That is the whole VI.
+
+### Session lifetime
+
+Open the session **once**, not per call:
+
+- `Init` state: **Open Python Session** with python version `3.11` → store the
+  refnum in the shift register.
+- Every query passes that refnum into `Catalog Query.vi`.
+- `Exit` state: **Close Python Session**.
+
+Opening a session costs a noticeable fraction of a second — fine once at
+startup, bad on every combo-box click.
+
+> Simpler fallback if you don't want to touch the shift register: put
+> Open/Close *inside* `Catalog Query.vi`. It works, it's just slower per call.
+
+---
+
+## 4. Prove it before touching `Main.vi`
+
+New scratch VI. Drop `Catalog Query.vi`, wire `function` = `list_categories`,
+run it, and put a probe on `result`. You should get the four category names.
+
+If that works, everything else is the same node with different strings. **Do
+this before modifying `Main.vi`.**
+
+---
+
+## 5. Wire the UI
+
+### `Init` / startup
+
+1. Open Python Session → shift register.
+2. `Catalog Query.vi("list_categories")` → **Spreadsheet String To Array**
+   (type: 1D String array) → **Category** property node → `Strings[]`.
+3. Set Category `Value` to element 0, `Category Index` = 0.
+4. Fall through into the category-change logic below so the UI is fully built
+   before `Idle`.
+
+### Event: `Category` Value Change
+
+1. `Catalog Query.vi("list_parts", <category string>)` →
+   **Spreadsheet String To Array** with **delimiter = Tab**, type **2D String
+   array**.
+2. **Index Array** on the *column* dimension:
+   - column 0 → part **ids** — keep this array in the shift register
+   - column 1 → part **labels** → **Select Part** property node → `Strings[]`
+3. Set Select Part `Value` to label 0, `Part Index` = 0.
+4. Fall through to the part-change logic.
+
+> Display column 1, send column 0. Renaming "Hex Bolt" must never change what
+> Python receives.
+
+### Event: `Select Part` Value Change
+
+1. `Search 1D Array` on the labels array with the combo box's new value →
+   `Part Index`. (A combo box's value is a *string*, not an index.)
+2. `Index Array(ids, Part Index)` → **current part id** → shift register.
+3. `Catalog Query.vi("get_part_ui", <part id>)` → Spreadsheet String To Array,
+   Tab delimiter → 2D String array.
+4. **Index Array** on the column dimension:
+   - column 0 → **Parameter guide** indicator
+   - column 1 → **Measurements** control (prefilled with valid defaults)
+5. **Number of Rows** property on **both** arrays = number of rows returned
+   (`Array Size` of the 2D array, first dimension).
+
+Step 5 is the answer to "hide the unused inputs": you cannot hide individual
+elements of a LabVIEW array — the array is one control — so you shrink how many
+rows are *visible*. A 2-parameter bolt shows 2 rows; the 12-parameter shoulder
+screw shows 12.
+
+### `Validate` state
+
+1. **Array To Spreadsheet String** on Measurements, **column delimiter empty**
+   → newline-delimited values.
+2. `Catalog Query.vi("validate", <part id>, <that string>)`.
+3. Empty result → go to `Execute Python`. Non-empty → show it in a dialog and
+   return to `Idle`.
+
+This runs the *same* `coerce_args` the backend runs, so the dialog can never
+disagree with what FreeCAD would have done.
+
+### `Execute Python` state — the case structure is gone
+
+1. Part id string (already in the shift register) → `Model Generator.vi`'s
+   `Part type` input.
+2. Measurements → **Array Subset**, length = the row count from `get_part_ui`
+   → `Model Generator.vi`'s `Array` input.
+3. `Model Generator.vi` itself needs **no changes at all**.
+
+`Load 3D Model` is unchanged.
+
+---
+
+## 6. Migration checklist
+
+1. Build `Catalog Query.vi` (Section 3).
+2. Prove it in a scratch VI (Section 4).
+3. `Main.vi`: **save a copy first.**
+4. Add Open/Close Python Session + the session refnum to the shift register.
+5. Rewire the two Value Change events (Section 5).
+6. Replace the per-part case structure with Section 5's `Execute Python`.
+7. Replace the `Validate` state.
+8. Delete `Part type.ctl` and `Category type.ctl` from the project.
+
+---
+
+## 7. Gotchas
+
+- **Set `Strings[]` before `Value`.** A combo box with *Allow Undefined Values*
+  off rejects a `Value` that isn't in its current list.
+- **Write `Value`, never `Value (Signaling)`** when populating from the diagram.
+  `Value (Signaling)` re-triggers your own Value Change case — infinite loop.
+- **Spreadsheet String To Array needs the Tab delimiter wired explicitly** for
+  the 2-column calls. Its default is a comma, which would give you one column.
+- **The Python Node uses your *system* Python 3.11**, not FreeCAD's. That's
+  correct and intended — the catalog needs no FreeCAD. If Open Python Session
+  fails, you're missing a 64-bit CPython 3.11.
+- **Keep labels ASCII.** Czech diacritics round-trip through Python fine, but
+  LabVIEW strings are byte arrays; test that specifically before relying on it.
+- **A wiring typo in the function name raises**, surfacing as a LabVIEW error on
+  the node rather than silently returning an empty string. That's intentional.
+
+---
+
+## 8. The payoff — adding a part
+
+Add the geometry function to a `lib_*.py`, add one entry to `CATALOG` in
+`parts_catalog.py`, run `python parts_catalog.py`. Restart the app (or just
+re-enter `Init` to reopen the session).
+
+The part appears in the right category with a correct guide, correct row count,
+correct defaults and working validation. **LabVIEW is never opened for editing.**

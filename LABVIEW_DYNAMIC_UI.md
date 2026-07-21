@@ -1,4 +1,15 @@
-# Data-Driven UI: LabVIEW Architecture Guide
+# Data-Driven UI: LabVIEW Architecture Guide (ALTERNATIVE PATH)
+
+> **Not the chosen approach.** This document describes feeding the catalog into
+> LabVIEW by reading `parts_config.json` from disk and unflattening it into
+> cluster typedefs. It requires 4 typedefs and relies on the native JSON
+> primitive handling deeply nested arrays of clusters.
+>
+> **The implemented path is `LABVIEW_CATALOG_API.md`** — LabVIEW calls
+> `parts_catalog` through the Python Node instead, needing one subVI and zero
+> typedefs. Read that one first. Keep this as the fallback if you ever want the
+> UI to run without a Python session.
+
 
 Goal: adding a part becomes **one Python catalog entry + one script run**, with
 **zero LabVIEW edits**. No `Part type.ctl` enum, no per-part case structure, no
