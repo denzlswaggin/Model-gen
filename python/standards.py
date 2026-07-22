@@ -1000,6 +1000,33 @@ def format_mass(volume_mm3, material='Steel'):
     return f"{kilograms:.2f} kg"
 
 
+# --------------------------------------------------------------------------
+# How far out a section may be hatched
+#
+# Teeth are never sectioned. Even where the cutting plane goes straight
+# through them, convention draws them unhatched, and the same goes for
+# keys, bolts, ribs and webs. Hatching that runs out through the teeth is
+# one of the first things that marks a drawing as machine-made.
+#
+# These return the radius the hatch stops at: the root circle, which is
+# exactly where the teeth begin.
+# --------------------------------------------------------------------------
+
+def gear_hatch_radius(values):
+    geometry = gear_geometry(values['module'], int(values['num_teeth']),
+                             values['pressure_angle'], values['profile_shift'])
+    return geometry['root_radius']
+
+
+def sprocket_hatch_radius(values):
+    return sprocket_geometry(values['chain'], int(values['teeth']))['root_radius']
+
+
+def pulley_hatch_radius(values):
+    return pulley_groove(str(values['profile']),
+                         int(values['teeth']))['root_radius']
+
+
 MAX_SHAFT_STEPS = 5
 
 

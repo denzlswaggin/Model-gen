@@ -1808,6 +1808,125 @@ def test_annotation_stays_out_of_the_title_block():
             os.rmdir(output)
 
 
+def test_hatch_never_fills_a_void():
+    """
+    Hatching may only appear where there is material.
+
+    Checked on real parts, not just a synthetic square-with-a-hole,
+    because the failure was specific to how the boundary was built. The
+    polygons were assembled by discretising each edge of a wire in turn,
+    and wire.Edges comes back in neither connected order nor consistent
+    direction - so the boundary zigzagged across itself and the even-odd
+    test became meaningless.
+
+    It survived every convex section: a gear's L, a flange, a plain
+    washer. The first concave one broke it - the box housing's U-shaped
+    section had 36 of its 55 hatch lines drawn straight through the
+    cavity, which is a picture of a solid block.
+    """
+    import lib_techdraw
+
+    # part -> regions that must contain no hatching at all
+    voids = {
+        'housing': [(4.5, 75.5, 4.5, 39.5)],        # the cavity
+        'spur_gear': [(-4.9, 4.9, -1.0, 19.0)],     # the bore
+        'flange': [(-19.5, 19.5, -1.0, 11.0)],      # the bore
+        'v_belt_pulley': [(-9.5, 9.5, -1.0, 31.0)],  # the bore
+    }
+    for part_id, regions in voids.items():
+        spec = parts_catalog.get_part(part_id)
+        raw = [str(p['default']) for p in spec['params']]
+        args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+        shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+        faces = lib_techdraw._cross_section(shape)
+        polygons = lib_techdraw._section_polygons(faces)
+        limit = (parts_catalog.load_hook(spec['hatch_limit'])(values)
+                 if spec.get('hatch_limit') else None)
+        lines = lib_techdraw._hatch_lines(polygons, 2.0, limit=limit)
+        if not lines:
+            raise AssertionError(f"{part_id}: section has no hatching at all")
+
+        for (x0, y0), (x1, y1) in lines:
+            for t in (0.1, 0.3, 0.5, 0.7, 0.9):
+                x, y = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+                for u0, u1, v0, v1 in regions:
+                    if u0 < x < u1 and v0 < y < v1:
+                        raise AssertionError(
+                            f"{part_id}: hatch at {x:.1f},{y:.1f} is in a void")
+
+
+def test_section_cuts_through_the_middle_of_the_part():
+    """
+    The cutting plane follows the part, not the origin.
+
+    Most of these are turned about Z and sit either side of y = 0, so a
+    plane at zero happened to be right. A box housing is built from a
+    corner, so y = 0 is its outside wall - its section came out as a
+    solid 80 x 40 slab of hatching with the cavity nowhere in it.
+    """
+    import lib_techdraw
+
+    spec = parts_catalog.get_part('housing')
+    raw = [str(p['default']) for p in spec['params']]
+    args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+    housing = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+    faces = lib_techdraw._cross_section(housing)
+    area = sum(face.Area for face in faces)
+
+    # 80 x 40 outside, 4 mm walls, cavity open at the top: the cut at
+    # mid-depth is the slab less the 72 x 36 cavity.
+    close(area, 80.0 * 40.0 - 72.0 * 36.0, tolerance=0.5,
+          what='housing section area')
+    if area > 0.9 * 80.0 * 40.0:
+        raise AssertionError(
+            "the section is nearly the full slab - the plane missed the cavity")
+
+
+def test_teeth_are_not_hatched():
+    """
+    Teeth are never sectioned, even where the plane goes through them.
+    They are drawn, and left unhatched, exactly like keys and bolts.
+    """
+    import lib_techdraw
+
+    for part_id in ('spur_gear', 'sprocket', 'timing_pulley'):
+        spec = parts_catalog.get_part(part_id)
+        raw = [str(p['default']) for p in spec['params']]
+        args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+        shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+        root = parts_catalog.load_hook(spec['hatch_limit'])(values)
+        faces = lib_techdraw._cross_section(shape)
+        polygons = lib_techdraw._section_polygons(faces)
+        lines = lib_techdraw._hatch_lines(polygons, 2.0, limit=root)
+
+        reach = max(max(abs(a[0]), abs(b[0])) for a, b in lines)
+        if reach > root + 1e-6:
+            raise AssertionError(
+                f"{part_id}: hatch reaches radius {reach:.2f}, past the "
+                f"root circle at {root:.2f} - the teeth are being sectioned")
+
+        # And the teeth are still DRAWN out to the tip.
+        tip = max(max(abs(x) for x, _ in ring)
+                  for outer, holes in polygons for ring in [outer] + list(holes))
+        if tip <= root + 0.5:
+            raise AssertionError(f"{part_id}: the teeth vanished from the outline")
+
+
+def test_solid_shafts_are_not_sectioned():
+    """
+    A solid shaft is shown as an outside view, by the same convention
+    that leaves teeth and bolts unhatched. Its keyway and circlip groove
+    are visible externally anyway.
+    """
+    for part_id in ('stepped_shaft', 'hridel'):
+        if parts_catalog.get_part(part_id).get('section'):
+            raise AssertionError(
+                f"{part_id} is a solid shaft and must not be sectioned")
+
+
 def test_views_fill_the_sheet():
     """
     The views have to actually use the paper.
@@ -1977,6 +2096,7 @@ CATALOG_TESTS = [
     test_sprocket_derive_hook_catches_it_first,
     test_drawing_can_be_switched_off,
     test_mass_needs_a_known_material,
+    test_solid_shafts_are_not_sectioned,
 ]
 
 GEOMETRY_TESTS = [
@@ -2013,6 +2133,9 @@ GEOMETRY_TESTS = [
     test_washer_is_built_to_its_stated_diameters,
     test_dimensions_stay_on_the_sheet,
     test_views_fill_the_sheet,
+    test_hatch_never_fills_a_void,
+    test_section_cuts_through_the_middle_of_the_part,
+    test_teeth_are_not_hatched,
     test_annotation_stays_out_of_the_title_block,
     test_section_cuts_exactly_where_it_should,
     test_section_is_hatched_and_labelled,

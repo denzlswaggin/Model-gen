@@ -60,6 +60,8 @@ if __name__ == '__main__':
                     fits=spec.get('fits'),
                     runout=spec.get('runout'),
                     section=spec.get('section', False),
+                    hatch_limit=(parts_catalog.load_hook(spec['hatch_limit'])(named_values)
+                                 if spec.get('hatch_limit') else None),
                 )
                 # stderr, not stdout: LabVIEW reads stdout as the model
                 # path (main_generator returns it verbatim), so an extra

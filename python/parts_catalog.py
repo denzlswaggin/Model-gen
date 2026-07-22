@@ -78,11 +78,19 @@ METRIC_SIZES = ['M4', 'M5', 'M6', 'M8', 'M10']
 #                 axis is Z. A pillow block's bore runs along Y, and
 #                 cutting it here would slice ACROSS the bore instead of
 #                 along it - hence no section on that one.
+#                 A SOLID SHAFT is never sectioned lengthwise, by the
+#                 same convention that leaves teeth, keys and bolts
+#                 unhatched - it is shown as an outside view, and its
+#                 keyway and circlip groove are visible there anyway.
 #   section     - True -> the front view is drawn as a longitudinal
 #                 SECTION through the axis, hatched. Anything internal -
 #                 a bore, a keyway, a hub recess - then reads off the cut
 #                 face instead of being hidden behind the outside, which
 #                 is what drafting practice asks for on a rotational part.
+#   hatch_limit - optional "module:function" giving the radius the
+#                 section hatching stops at. Teeth are never sectioned,
+#                 so on a toothed part it returns the root radius: the
+#                 teeth are still drawn, just left unhatched.
 #   fits        - optional {parameter name: ISO 286 class}. A dimension
 #                 whose value came from that parameter is drawn with the
 #                 class appended: bore_diameter H7 gives "20 H7".
@@ -165,7 +173,6 @@ CATALOG = {
         'factory': 'lib_fasteners:vytvor_hridel',
         'sharp': False,
         'drawing': True,
-        'section': True,
         'extra_args': [0],
         'params': [
             _f('flange_radius', 'Flange radius', 20.0),
@@ -184,7 +191,6 @@ CATALOG = {
         'sharp': True,
         'deflection': (0.05, 0.3),
         'drawing': True,
-        'section': True,
         'fits': {'step1_diameter': 'k6', 'step2_diameter': 'h6', 'step3_diameter': 'k6'},
         'params': [
             # Steps run from the z=0 end upward. A diameter of 0 ends the
@@ -285,6 +291,7 @@ CATALOG = {
         'sharp': True,
         'drawing': True,
         'section': True,
+        'hatch_limit': 'standards:gear_hatch_radius',
         'runout': '0.05',
         'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:gear_drawing_data',
@@ -317,6 +324,7 @@ CATALOG = {
         'deflection': (0.02, 0.15),
         'drawing': True,
         'section': True,
+        'hatch_limit': 'standards:pulley_hatch_radius',
         'runout': '0.05',
         'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:pulley_drawing_data',
@@ -341,6 +349,7 @@ CATALOG = {
         'deflection': (0.02, 0.15),
         'drawing': True,
         'section': True,
+        'hatch_limit': 'standards:sprocket_hatch_radius',
         'runout': '0.08',
         'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:sprocket_drawing_data',

@@ -421,9 +421,18 @@ def _cross_section(shape, height=None):
     """
     box = shape.BoundBox
     reach = max(box.XLength, box.ZLength) * 2.0 + 10.0
+
+    # Cut through the middle of the PART, not through y = 0. Most of
+    # these are turned about the Z axis and sit symmetrically either side
+    # of zero, so the two used to coincide - but a box housing is built
+    # from a corner, so y = 0 is its outside wall. Its "section" came out
+    # as a solid 80 x 40 rectangle of hatching with the cavity nowhere in
+    # it, which is a picture of the outside face.
+    middle = box.Center.y
+
     plane = Part.makePlane(
         reach * 2, reach * 2,
-        FreeCAD.Vector(box.Center.x - reach, 0, box.Center.z - reach),
+        FreeCAD.Vector(box.Center.x - reach, middle, box.Center.z - reach),
         FreeCAD.Vector(0, 1, 0))
     cut = shape.common(plane)
     return [face for face in cut.Faces if face.Area > 1e-6]
@@ -445,13 +454,20 @@ def _section_polygons(faces, samples=64):
         except Exception:
             pass
         for wire in face.Wires:
-            points = []
-            for edge in wire.Edges:
-                try:
-                    discretised = edge.discretize(Number=max(samples // 8, 6))
-                except Exception:
-                    continue
-                points.extend((p.x, p.z) for p in discretised)
+            # Discretise the WIRE, not each edge in turn. wire.Edges is
+            # not guaranteed to come back in connected order, nor each
+            # edge in a consistent direction, so stitching them together
+            # by hand produces a polygon that zigzags across itself.
+            #
+            # That survived on convex outlines - a gear's L, a plain
+            # rectangle - and fell apart on the first concave one: the
+            # box housing's U-shaped section had 36 of its 55 hatch lines
+            # running straight through the cavity, because the scrambled
+            # boundary made the even-odd test meaningless.
+            try:
+                points = [(p.x, p.z) for p in wire.discretize(Number=samples)]
+            except Exception:
+                continue
             if len(points) < 3:
                 continue
             is_outer = (outer_hash is not None
@@ -465,7 +481,7 @@ def _section_polygons(faces, samples=64):
     return polygons
 
 
-def _hatch_lines(polygons, spacing, angle_deg=45.0):
+def _hatch_lines(polygons, spacing, angle_deg=45.0, limit=None):
     """
     Hatch clipped to the section, ISO style: parallel lines at 45.
 
@@ -513,6 +529,20 @@ def _hatch_lines(polygons, spacing, angle_deg=45.0):
             start, end = crossings[index], crossings[index + 1]
             if end - start < spacing * 0.05:
                 continue
+
+            # Clip the run to |u| <= limit, where u is the radial
+            # coordinate. Solved rather than stepped: u is linear along
+            # the hatch line, so the crossing points are exact and the
+            # hatch stops ON the root circle instead of a fraction of a
+            # step past it.
+            if limit is not None and abs(along[0]) > 1e-12:
+                a = (limit - across[0] * offset) / along[0]
+                b = (-limit - across[0] * offset) / along[0]
+                low, high = (a, b) if a < b else (b, a)
+                start, end = max(start, low), min(end, high)
+                if end - start < spacing * 0.05:
+                    continue
+
             lines.append((
                 (along[0] * start + across[0] * offset,
                  along[1] * start + across[1] * offset),
@@ -522,7 +552,7 @@ def _hatch_lines(polygons, spacing, angle_deg=45.0):
     return lines
 
 
-def _section_fragment(faces, scale, hatch_spacing_page=2.6):
+def _section_fragment(faces, scale, hatch_spacing_page=2.6, limit=None):
     """
     SVG for a section view: the cut outline, then the hatch inside it.
 
@@ -542,7 +572,7 @@ def _section_fragment(faces, scale, hatch_spacing_page=2.6):
             outline.append(f'<path d="{moves} Z" />')
 
     spacing = hatch_spacing_page / max(scale, 1e-9)
-    hatch = _hatch_lines(polygons, spacing)
+    hatch = _hatch_lines(polygons, spacing, limit=limit)
     hatch_paths = ''.join(
         f'<path d="M {x0:.4f},{y0:.4f} L {x1:.4f},{y1:.4f}" />'
         for (x0, y0), (x1, y1) in hatch)
@@ -1203,7 +1233,7 @@ def create_drawing(shape, part_type, params, output_dir,
                    close_document=True, table_rows=None, title=None,
                    drawn_by=None, approved_by='', company=None,
                    revision='A', issue_date=None, fits=None, runout=None,
-                   section=False):
+                   section=False, hatch_limit=None):
     """
     Build a drawing of 'shape' and write it out as SVG and DXF.
 
@@ -1310,7 +1340,8 @@ def create_drawing(shape, part_type, params, output_dir,
             if name == 'FrontView' and section_faces:
                 # Hatched cut face instead of the outside view. Nothing
                 # is hidden on a section, so no dashed lines here.
-                placed.append((name, _section_fragment(section_faces, scale),
+                placed.append((name, _section_fragment(section_faces, scale,
+                                                       limit=hatch_limit),
                                measurements[name], []))
                 continue
 
