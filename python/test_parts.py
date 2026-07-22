@@ -2225,6 +2225,74 @@ def test_keyed_parts_state_their_keyway():
         raise AssertionError("an unkeyed bore produced keyway rows")
 
 
+def test_bearing_stays_several_bodies():
+    """
+    A bearing must not be one solid. The rings turn relative to each
+    other, so fusing them is a picture of a seized bearing - and STEP
+    would carry it as a single lump that no assembly could take apart.
+    """
+    import lib_bearings
+
+    for designation in ('6000', '6205', '6310'):
+        bearing = lib_bearings.create_ball_bearing(designation)
+        data = standards.ball_bearing(designation)
+        expected = 2 + data['ball_count']
+
+        if bearing.ShapeType != 'Compound':
+            raise AssertionError(
+                f"{designation}: came back as a {bearing.ShapeType}")
+        if len(bearing.Solids) != expected:
+            raise AssertionError(
+                f"{designation}: {len(bearing.Solids)} bodies, expected "
+                f"{expected} (two rings and {data['ball_count']} balls)")
+
+        box = bearing.BoundBox
+        close(box.XLength, data['outside'], tolerance=0.01,
+              what=f'{designation} outside diameter')
+        close(box.ZLength, data['width'], tolerance=0.01,
+              what=f'{designation} width')
+
+    # Shields add a body at each face.
+    shielded = lib_bearings.create_ball_bearing('6205', shields='zz')
+    plain = lib_bearings.create_ball_bearing('6205')
+    if len(shielded.Solids) != len(plain.Solids) + 2:
+        raise AssertionError("a ZZ bearing should gain two shield bodies")
+
+
+def test_bearing_section_follows_convention():
+    """
+    Adjacent components hatch in OPPOSITE directions, and rolling
+    elements are not hatched at all - the same convention that leaves
+    shafts and bolts unhatched. Neither is expressible if the assembly
+    is one solid, which is the drawing-side reason bearings are
+    compounds.
+    """
+    import lib_bearings
+    import lib_techdraw
+
+    bearing = lib_bearings.create_ball_bearing('6205')
+    groups = lib_techdraw._cross_section_bodies(bearing)
+
+    hatched = [angle for faces, angle in groups if angle is not None]
+    balls = [faces for faces, angle in groups if angle is None]
+
+    if len(hatched) != 2:
+        raise AssertionError(
+            f"expected the two rings to be hatched, got {len(hatched)}")
+    if hatched[0] * hatched[1] >= 0:
+        raise AssertionError(
+            f"the rings hatch the same way ({hatched}) - adjacent parts "
+            f"must run opposite")
+
+    # The plane crosses exactly two balls, not all of them. Sectioning
+    # each body on its OWN centre instead of the assembly's cut every
+    # ball through its great circle.
+    if len(balls) != 2:
+        raise AssertionError(
+            f"the plane cut {len(balls)} balls, expected 2 of "
+            f"{standards.ball_bearing('6205')['ball_count']}")
+
+
 def test_solid_shafts_are_not_sectioned():
     """
     A solid shaft is shown as an outside view, by the same convention
@@ -2367,7 +2435,19 @@ def test_every_part_builds():
         # A shell reports a Volume and passes isValid(), so nothing above
         # catches it - but booleans against it return empty, and STEP
         # consumers doing CAM or FEA reject it.
-        if shape.ShapeType != 'Solid':
+        #
+        # An assembly is a COMPOUND of solids and stays that way on
+        # purpose: fusing a bearing's rings to its balls would be a
+        # picture of a seized bearing. Every body in it still has to be a
+        # solid.
+        if shape.ShapeType == 'Compound':
+            if not shape.Solids:
+                raise AssertionError(f"{part_id}: compound with no solids")
+            for body in shape.Solids:
+                if body.ShapeType != 'Solid' or body.Volume <= 0:
+                    raise AssertionError(
+                        f"{part_id}: a body in the compound is not a solid")
+        elif shape.ShapeType != 'Solid':
             raise AssertionError(
                 f"{part_id}: exported as a {shape.ShapeType}, not a Solid"
             )
@@ -2449,6 +2529,8 @@ GEOMETRY_TESTS = [
     test_hatch_never_fills_a_void,
     test_section_cuts_through_the_middle_of_the_part,
     test_teeth_are_not_hatched,
+    test_bearing_stays_several_bodies,
+    test_bearing_section_follows_convention,
     test_toothed_sections_come_out_symmetric,
     test_section_always_cuts_through_a_tooth,
     test_annotation_stays_out_of_the_title_block,

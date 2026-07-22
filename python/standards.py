@@ -1079,6 +1079,113 @@ def roughness(kind='general'):
 
 
 # --------------------------------------------------------------------------
+# DIN 625-1 / ISO 15 - deep groove ball bearings
+#   designation -> (bore d, outside diameter D, width B)
+#
+# These three are the mounting dimensions and are exact. The BALL size
+# and count are not part of the boundary standard - manufacturers choose
+# them - so they are derived below and marked APPROX. They give a
+# correct-looking bearing of the right proportions for a model or an
+# assembly drawing; take the real values from a bearing catalogue before
+# calculating a load rating.
+# --------------------------------------------------------------------------
+BALL_BEARINGS = {
+    '6000': (10.0, 26.0, 8.0),
+    '6001': (12.0, 28.0, 8.0),
+    '6002': (15.0, 32.0, 9.0),
+    '6003': (17.0, 35.0, 10.0),
+    '6004': (20.0, 42.0, 12.0),
+    '6005': (25.0, 47.0, 12.0),
+    '6006': (30.0, 55.0, 13.0),
+    '6007': (35.0, 62.0, 14.0),
+    '6008': (40.0, 68.0, 15.0),
+    '6200': (10.0, 30.0, 9.0),
+    '6201': (12.0, 32.0, 10.0),
+    '6202': (15.0, 35.0, 11.0),
+    '6203': (17.0, 40.0, 12.0),
+    '6204': (20.0, 47.0, 14.0),
+    '6205': (25.0, 52.0, 15.0),
+    '6206': (30.0, 62.0, 16.0),
+    '6207': (35.0, 72.0, 17.0),
+    '6208': (40.0, 80.0, 18.0),
+    '6300': (10.0, 35.0, 11.0),
+    '6301': (12.0, 37.0, 12.0),
+    '6302': (15.0, 42.0, 13.0),
+    '6303': (17.0, 47.0, 14.0),
+    '6304': (20.0, 52.0, 15.0),
+    '6305': (25.0, 62.0, 17.0),
+    '6306': (30.0, 72.0, 19.0),
+    '6307': (35.0, 80.0, 21.0),
+    '6308': (40.0, 90.0, 23.0),
+    '6310': (50.0, 110.0, 27.0),
+}
+
+BEARING_SIZES = list(BALL_BEARINGS)
+
+
+def ball_bearing(designation):
+    """
+    DIN 625 deep groove ball bearing.
+
+    d, D and B are the mounting dimensions and come straight from the
+    standard. Ball diameter and count are APPROX - see the note on the
+    table. The ball is taken as 30% of the radial section, and the count
+    from the spacing that leaves, which lands within one ball of a real
+    bearing across the range.
+    """
+    try:
+        bore, outside, width = BALL_BEARINGS[designation]
+    except KeyError:
+        raise ValueError(
+            f"Unknown bearing {designation!r}. Known: {', '.join(BEARING_SIZES)}")
+
+    pitch_diameter = (outside + bore) / 2.0
+    ball_diameter = 0.30 * (outside - bore)
+    count = int(math.pi * pitch_diameter / (1.7 * ball_diameter))
+
+    return {
+        'designation': designation,
+        'bore': bore,
+        'outside': outside,
+        'width': width,
+        'pitch_diameter': pitch_diameter,
+        'ball_diameter': ball_diameter,
+        'ball_count': max(count, 5),
+    }
+
+
+def derive_ball_bearing(values):
+    """Expand the bearing UI parameters from its designation."""
+    bearing = ball_bearing(str(values['designation']).strip())
+    shields = str(values['shields']).strip().lower()
+    if shields not in ('open', 'zz', '2rs'):
+        raise ValueError("Shields must be 'open', 'ZZ' or '2RS'")
+    return {
+        'designation': bearing['designation'],
+        'shields': shields,
+        'clearance': values['clearance'],
+    }
+
+
+def bearing_drawing_data(values):
+    """A bearing's data table: the mounting dimensions plus its internals."""
+    bearing = ball_bearing(str(values['designation']).strip())
+    seal = {'open': 'Open', 'zz': 'ZZ (metal shields)',
+            '2rs': '2RS (rubber seals)'}[values['shields']]
+    return [
+        ('Designation', bearing['designation']),
+        ('Bore d', f"{bearing['bore']:g} H7"),
+        ('Outside dia D', f"{bearing['outside']:g} h7"),
+        ('Width B', f"{bearing['width']:g}"),
+        ('Ball pitch dia', f"{bearing['pitch_diameter']:.2f}"),
+        ('Ball dia (approx)', f"{bearing['ball_diameter']:.2f}"),
+        ('Balls', f"{bearing['ball_count']}"),
+        ('Closure', seal),
+        ('Standard', 'DIN 625-1 / ISO 15'),
+    ]
+
+
+# --------------------------------------------------------------------------
 # Material densities, g/cm3
 #
 # ISO 7200 lists mass as a title block field, and it is genuinely useful:

@@ -363,6 +363,14 @@ def finish(shape, tolerance=1e-6):
     rather than forced into an invalid solid, because a caller can see
     and report an open shell, whereas a broken solid propagates.
     """
+    # A COMPOUND is finished body by body. Sewing one whole would try to
+    # stitch separate parts into a single skin - on a bearing that means
+    # welding the rings to the balls, which is a picture of a seized
+    # bearing rather than a working one.
+    if shape.ShapeType == 'Compound' and len(shape.Solids) > 1:
+        return Part.makeCompound([finish(solid.copy(), tolerance)
+                                  for solid in shape.Solids])
+
     shape.sewShape()
     shape = shape.removeSplitter()
     shape.fix(tolerance, tolerance, tolerance)

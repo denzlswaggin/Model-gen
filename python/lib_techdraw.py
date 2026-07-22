@@ -403,7 +403,7 @@ def _diameter_dimension(cx, cy, radius, text, angle_deg=45.0, reach=9.0):
     ])
 
 
-def _cross_section(shape, height=None):
+def _cross_section(shape, plane_y=None):
     """
     The faces where the solid meets a cutting plane through its axis.
 
@@ -428,7 +428,12 @@ def _cross_section(shape, height=None):
     # from a corner, so y = 0 is its outside wall. Its "section" came out
     # as a solid 80 x 40 rectangle of hatching with the cavity nowhere in
     # it, which is a picture of the outside face.
-    middle = box.Center.y
+    # Explicit when sectioning an assembly body by body: each body must
+    # be cut on the SAME plane, not on its own centre. Taking each body's
+    # own centre put the plane through every ball of a bearing at once,
+    # so all eight came back cut through their great circle instead of
+    # the two the plane actually crosses.
+    middle = box.Center.y if plane_y is None else plane_y
 
     plane = Part.makePlane(
         reach * 2, reach * 2,
@@ -473,6 +478,54 @@ def _tooth_count(values):
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return int(value)
     return None
+
+
+def _is_rolling_element(solid):
+    """
+    True for a ball - a body whose whole surface is spherical.
+
+    Rolling elements are never sectioned, by the same convention that
+    leaves shafts, bolts and keys unhatched: hatching a ball suggests it
+    is part of the ring it sits between, when the whole point of it is
+    that it turns freely against both.
+    """
+    faces = solid.Faces
+    if not faces:
+        return False
+    return all(type(getattr(face, 'Surface', None)).__name__ == 'Sphere'
+               for face in faces)
+
+
+def _cross_section_bodies(shape):
+    """
+    Section a shape body by body: [(faces, hatch_angle_or_None), ...].
+
+    One entry for a plain solid. For a compound - a bearing - one entry
+    per body, with the hatch angle alternating between them because
+    drafting convention hatches adjacent components in OPPOSITE
+    directions, and with rolling elements marked as not hatched at all.
+    Both are impossible to express if the assembly is one lump, which is
+    the drawing-side reason bearings are built as compounds.
+    """
+    solids = shape.Solids
+    if len(solids) <= 1:
+        return [(_cross_section(shape), 45.0)]
+
+    # One plane for the whole assembly, taken from its overall centre.
+    plane_y = shape.BoundBox.Center.y
+
+    groups = []
+    hatched = 0
+    for solid in solids:
+        faces = _cross_section(solid, plane_y=plane_y)
+        if not faces:
+            continue                       # the plane misses this body
+        if _is_rolling_element(solid):
+            groups.append((faces, None))
+        else:
+            groups.append((faces, 45.0 if hatched % 2 == 0 else -45.0))
+            hatched += 1
+    return groups
 
 
 def _symmetrise_section(faces):
@@ -622,43 +675,51 @@ def _hatch_lines(polygons, spacing, angle_deg=45.0, limit=None):
     return lines
 
 
-def _section_fragment(faces, scale, hatch_spacing_page=2.6, limit=None):
+def _section_fragment(groups, scale, hatch_spacing_page=2.6, limit=None):
     """
     SVG for a section view: the cut outline, then the hatch inside it.
 
     Hatch spacing is converted from page millimetres into model units so
     it comes out the same on paper whatever the drawing scale is.
     """
-    polygons = _section_polygons(faces)
-    if not polygons:
-        return ''
-
-    outline = []
-    for outer, holes in polygons:
-        for ring in [outer] + list(holes):
-            moves = ' '.join(
-                ('M' if i == 0 else 'L') + f' {x:.4f},{y:.4f}'
-                for i, (x, y) in enumerate(ring))
-            outline.append(f'<path d="{moves} Z" />')
-
     spacing = hatch_spacing_page / max(scale, 1e-9)
-    hatch = _hatch_lines(polygons, spacing, limit=limit)
-    hatch_paths = ''.join(
-        f'<path d="M {x0:.4f},{y0:.4f} L {x1:.4f},{y1:.4f}" />'
-        for (x0, y0), (x1, y1) in hatch)
+    outline = []
+    hatch_paths = []
 
+    for faces, angle in groups:
+        polygons = _section_polygons(faces)
+        if not polygons:
+            continue
+
+        for outer, holes in polygons:
+            for ring in [outer] + list(holes):
+                moves = ' '.join(
+                    ('M' if i == 0 else 'L') + f' {x:.4f},{y:.4f}'
+                    for i, (x, y) in enumerate(ring))
+                outline.append(f'<path d="{moves} Z" />')
+
+        # angle None means a rolling element: drawn, never hatched.
+        if angle is None:
+            continue
+        for (x0, y0), (x1, y1) in _hatch_lines(polygons, spacing,
+                                               angle_deg=angle, limit=limit):
+            hatch_paths.append(
+                f'<path d="M {x0:.4f},{y0:.4f} L {x1:.4f},{y1:.4f}" />')
+
+    if not outline:
+        return ''
     return (
         f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_VISIBLE}">'
         + ''.join(outline) + '</g>'
         + f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">'
-        + hatch_paths + '</g>'
+        + ''.join(hatch_paths) + '</g>'
     )
 
 
-def _section_measure(faces):
-    """(width, height, centre_u, centre_v) of the section, like _measure."""
+def _section_measure(groups):
+    """(width, height, centre_u, centre_v) over every body's cut faces."""
     us, vs = [], []
-    for face in faces:
+    for face in [f for faces, _ in groups for f in faces]:
         box = face.BoundBox
         us.extend([box.XMin, box.XMax])
         vs.extend([box.ZMin, box.ZMax])
@@ -1385,12 +1446,15 @@ def create_drawing(shape, part_type, params, output_dir,
         # rather than off the outside silhouette.
         section_faces = None
         if section:
-            section_faces = (_cut_through_a_tooth(shape, _tooth_count(params))
-                             if hatch_limit else _cross_section(shape))
-        if section_faces and hatch_limit:
-            # Toothed: show the teeth rotated into the plane so the
-            # section is symmetric, as a draughtsman would.
-            section_faces = _symmetrise_section(section_faces)
+            if hatch_limit:
+                # Toothed: cut through a tooth, then show it rotated into
+                # the plane so the section is symmetric.
+                faces = _cut_through_a_tooth(shape, _tooth_count(params))
+                section_faces = [(_symmetrise_section(faces), 45.0)]
+            else:
+                section_faces = _cross_section_bodies(shape)
+            if not any(faces for faces, _ in section_faces):
+                section_faces = None
         if section_faces:
             measurements['FrontView'] = _section_measure(section_faces)
 
