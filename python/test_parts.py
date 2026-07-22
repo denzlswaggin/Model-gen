@@ -1317,6 +1317,126 @@ def test_hidden_lines_are_shown_but_not_when_they_smear():
             os.rmdir(output)
 
 
+def _dimension_texts(svg):
+    """The dimension values on a sheet. Dimension text is centre-anchored;
+    the title block and note block text is not."""
+    import re
+    return re.findall(r'text-anchor="middle"[^>]*>([^<]+)</text>', svg)
+
+
+def test_dimensions_are_the_controlling_ones():
+    """
+    Dimensions must be the numbers the part was specified with, not
+    whatever circles happen to exist in the projection.
+
+    A stepped shaft's projection contains the tangent circle where each
+    shoulder fillet meets its step and the edge of each end chamfer -
+    22 and 18 mm on the default shaft, sitting right beside the 25 and
+    20 it is actually built from. Picking by size alone dimensions the
+    wrong ones, which is the usual reason automatic dimensioning is not
+    trusted. Matching against the build parameters is what avoids it.
+    """
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_dims')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        expected = {
+            # part          must appear          must NOT appear
+            'flange': ({'⌀100', '⌀40', '⌀9', '10'}, set()),
+            'stepped_shaft': ({'⌀25', '⌀20', '105'},
+                              {'⌀22', '⌀18'}),
+            'spacer': ({'⌀16', '⌀8.4', '1.6'}, {'⌀32'}),
+        }
+        for part_id, (wanted, unwanted) in expected.items():
+            spec = parts_catalog.get_part(part_id)
+            raw = [str(p['default']) for p in spec['params']]
+            args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            written = lib_techdraw.create_drawing(shape, part_id, values, output)
+
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                found = set(_dimension_texts(handle.read()))
+
+            missing = wanted - found
+            if missing:
+                raise AssertionError(
+                    f"{part_id}: missing dimensions {sorted(missing)}, "
+                    f"got {sorted(found)}")
+            stray = unwanted & found
+            if stray:
+                raise AssertionError(
+                    f"{part_id}: dimensioned incidental geometry {sorted(stray)}")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def test_washer_is_built_to_its_stated_diameters():
+    """
+    The catalog calls these parameters diameters and the geometry used
+    them as radii, so every washer came out at exactly twice its stated
+    size. The defaults are the DIN 125 dimensions for M8 - 8.4 bore,
+    16.0 outside, 1.6 thick - and it was building a 16.8/32.0 ring.
+
+    Nothing caught it for the same reason as the other size bugs in this
+    project: the shape was valid and the volume was plausible. It only
+    surfaced when the drawings started dimensioning what was actually
+    there instead of what the parameters claimed.
+    """
+    import lib_fasteners
+    washer = lib_fasteners.vytvor_podlozku(8.4, 16.0, 1.6, 0)
+
+    close(washer.BoundBox.XLength, 16.0, tolerance=1e-6,
+          what='washer outside diameter')
+    close(washer.BoundBox.ZLength, 1.6, tolerance=1e-6, what='washer thickness')
+    close(washer.Volume, math.pi * (8.0 ** 2 - 4.2 ** 2) * 1.6,
+          tolerance=0.01, what='washer volume')
+
+
+def test_dimensions_stay_on_the_sheet():
+    import lib_techdraw
+    import re
+
+    output = os.path.join(_HERE, '_test_dimframe')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        for part_id in ('sprocket', 'stepped_shaft', 'pillow_block'):
+            spec = parts_catalog.get_part(part_id)
+            raw = [str(p['default']) for p in spec['params']]
+            args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            written = lib_techdraw.create_drawing(shape, part_id, values, output)
+
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                svg = handle.read()
+
+            # Arrowheads are the extremities of a dimension, so if they
+            # are on the sheet the dimension is.
+            for points in re.findall(r'<polygon points="([^"]*)"', svg):
+                for pair in points.split():
+                    x, y = (float(n) for n in pair.split(','))
+                    if not (20 <= x <= 287 and 10 <= y <= 200):
+                        raise AssertionError(
+                            f"{part_id}: dimension arrow at {x:.1f},{y:.1f} "
+                            f"is off the drawing frame")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
 def test_drawing_can_be_switched_off():
     """LabVIEW needs to be able to skip the drawing - it costs seconds."""
     import labview_api
@@ -1469,6 +1589,9 @@ GEOMETRY_TESTS = [
     test_drawing_views_stay_inside_their_cells,
     test_drawing_carries_its_standards_annotation,
     test_hidden_lines_are_shown_but_not_when_they_smear,
+    test_dimensions_are_the_controlling_ones,
+    test_washer_is_built_to_its_stated_diameters,
+    test_dimensions_stay_on_the_sheet,
     test_every_drawing_part_actually_draws,
     test_every_part_builds,
 ]

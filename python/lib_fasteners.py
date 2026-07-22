@@ -186,8 +186,19 @@ def vytvor_hridel(p1, p2, p3, p4):
 
 
 def vytvor_podlozku(p1, p2, p3, p4):
-    vnejsi_valec = Part.makeCylinder(p2, p3)
-    vnitrni_valec = Part.makeCylinder(p1, p3 + 2 * EPS)
+    """
+    Spacer / washer. p1 = inner DIAMETER, p2 = outer DIAMETER, p3 = thickness.
+
+    Both diameters are halved because makeCylinder takes a radius. They
+    were not, so every washer came out at exactly twice its stated size -
+    the M8 defaults of 8.4 / 16.0, which are the DIN 125 dimensions,
+    built a 16.8 / 32.0 ring. Nothing caught it: the shape was valid, and
+    the catalog labels said "diameter" while the geometry read them as
+    radii. It only showed up once the drawings started dimensioning what
+    was actually there rather than what the parameters claimed.
+    """
+    vnejsi_valec = Part.makeCylinder(p2 / 2.0, p3)
+    vnitrni_valec = Part.makeCylinder(p1 / 2.0, p3 + 2 * EPS)
     vnitrni_valec.translate(FreeCAD.Vector(0, 0, -EPS))
     vysledek = vnejsi_valec.cut(vnitrni_valec)
     return lib_common.finish(vysledek)

@@ -31,6 +31,7 @@ costs little - the template is already an SVG - and it is what puts the
 title block and the parameter table on the sheet.
 """
 
+import math
 import os
 import re
 
@@ -65,8 +66,10 @@ NOTE_BLOCK = (24.0, 164.0, 139.0, 33.0)
 VIEW_CELLS_WITH_TABLE = dict(VIEW_CELLS, IsoView=(164.0, 92.0, 119.0, 64.0))
 TABLE_BOX = (196.0, 16.0, 87.0, 68.0)
 
-# Fraction of a cell the geometry may fill, so views never touch.
-CELL_FILL = 0.88
+# Fraction of a cell the geometry may fill. Lower than it looks like it
+# needs to be, because the dimensions live in the margin around the
+# geometry and they need somewhere to go.
+CELL_FILL = 0.80
 
 # ISO 128 line widths, in millimetres. A drawing where everything is the
 # same weight reads as a picture; the hierarchy is what tells a reader
@@ -85,6 +88,11 @@ DASH_HIDDEN = '2,1'
 # information and become a smear. Measured: a spur gear front view has
 # 275, a sprocket 224, while a shaft has 36 and a flange 10.
 HIDDEN_EDGE_LIMIT = 80
+
+# Dimension text stays this size in PAGE millimetres whatever the view
+# is scaled to. A 1:5 drawing with fifth-size numerals is unreadable.
+DIM_TEXT_SIZE = 3.0
+DIAMETER = '⌀'
 
 # Preferred drawing scales, largest first. Snapping to these means the
 # title block can state an honest ratio instead of "0.836:1".
@@ -187,6 +195,278 @@ def _edges_as_paths(edges, width, dash=None, samples=24):
             f'{dash_attr}>' + ''.join(pieces) + '</g>')
 
 
+def _circle_groups(edges):
+    """
+    Circular features worth annotating, as {(centre_x, centre_y): radius}.
+
+    Shared by the centre marks and the diameter dimensions so the two can
+    never disagree about what counts as a feature. See _centre_marks for
+    why the rule is "closed, or three arcs sharing a centre".
+    """
+    groups = {}
+    for edge in edges:
+        curve = getattr(edge, 'Curve', None)
+        if type(curve).__name__ != 'Circle':
+            continue
+        centre = curve.Center
+        key = (round(centre.x, 3), round(centre.y, 3))
+        count, radius, closed = groups.get(key, (0, 0.0, False))
+        try:
+            is_closed = edge.isClosed()
+        except Exception:
+            is_closed = False
+        groups[key] = (count + 1, max(radius, curve.Radius), closed or is_closed)
+
+    return {key: radius for key, (count, radius, closed) in groups.items()
+            if closed or count >= 3}
+
+
+def _circle_radii(edges):
+    """
+    Distinct circular features as [(centre, radius), ...], largest first.
+
+    Deliberately NOT _circle_groups. That one keys by centre and keeps
+    the largest radius there, which is right for centre marks - one mark
+    per axis - and useless for diameters: every concentric circle on a
+    turned part shares the axis, so a shaft's bore, its steps and its
+    outside diameter all collapsed into a single entry and only one
+    diameter could ever be dimensioned.
+    """
+    seen = {}
+    for edge in edges:
+        curve = getattr(edge, 'Curve', None)
+        if type(curve).__name__ != 'Circle':
+            continue
+        centre = curve.Center
+        key = (round(centre.x, 3), round(centre.y, 3), round(curve.Radius, 3))
+        count, closed = seen.get(key, (0, False))
+        try:
+            is_closed = edge.isClosed()
+        except Exception:
+            is_closed = False
+        seen[key] = (count + 1, closed or is_closed)
+
+    radii = [((cx, cy), radius)
+             for (cx, cy, radius), (count, closed) in seen.items()
+             if closed or count >= 3]
+    return sorted(radii, key=lambda item: -item[1])
+
+
+def _arrowhead(x, y, dx, dy, size=2.0):
+    """Solid arrowhead at (x, y) pointing along (dx, dy). Page units."""
+    length = math.hypot(dx, dy)
+    if length < 1e-9:
+        return ''
+    ux, uy = dx / length, dy / length
+    px, py = -uy, ux
+    half = size * 0.16
+    return (f'<polygon points="{x:.3f},{y:.3f} '
+            f'{x - ux * size + px * half:.3f},{y - uy * size + py * half:.3f} '
+            f'{x - ux * size - px * half:.3f},{y - uy * size - py * half:.3f}" '
+            f'fill="#000000" stroke="none" />')
+
+
+def _dim_text(x, y, text, anchor='middle', rotate=None):
+    transform = f' transform="rotate({rotate:g},{x:.3f},{y:.3f})"' if rotate else ''
+    return (f'<text x="{x:.3f}" y="{y:.3f}" font-family="Arial" '
+            f'font-size="{DIM_TEXT_SIZE}" fill="#000000" '
+            f'text-anchor="{anchor}"{transform}>{_escape(text)}</text>')
+
+
+def _horizontal_dimension(x0, x1, y_geometry, y_dim, text):
+    """
+    Horizontal dimension below a view: two extension lines, a dimension
+    line with arrows, and the value above it.
+
+    Everything is in PAGE units, deliberately. Dimension text and arrows
+    have to be the same size whatever the view is scaled to - a 1:5
+    drawing with 1/5-size numerals on it would be unreadable.
+    """
+    if abs(x1 - x0) < 1e-6:
+        return ''
+    reach = y_dim + (2.0 if y_dim > y_geometry else -2.0)
+    parts = [
+        f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
+        f'<path d="M {x0:.3f},{y_geometry:.3f} L {x0:.3f},{reach:.3f}" />',
+        f'<path d="M {x1:.3f},{y_geometry:.3f} L {x1:.3f},{reach:.3f}" />',
+        f'<path d="M {x0:.3f},{y_dim:.3f} L {x1:.3f},{y_dim:.3f}" />',
+        '</g>',
+        _arrowhead(x0, y_dim, x0 - x1, 0),
+        _arrowhead(x1, y_dim, x1 - x0, 0),
+        _dim_text((x0 + x1) / 2.0, y_dim - 1.2, text),
+    ]
+    return ''.join(parts)
+
+
+def _vertical_dimension(y0, y1, x_geometry, x_dim, text):
+    """Vertical dimension beside a view. Text reads bottom-up, per ISO 129."""
+    if abs(y1 - y0) < 1e-6:
+        return ''
+    reach = x_dim + (2.0 if x_dim > x_geometry else -2.0)
+    parts = [
+        f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
+        f'<path d="M {x_geometry:.3f},{y0:.3f} L {reach:.3f},{y0:.3f}" />',
+        f'<path d="M {x_geometry:.3f},{y1:.3f} L {reach:.3f},{y1:.3f}" />',
+        f'<path d="M {x_dim:.3f},{y0:.3f} L {x_dim:.3f},{y1:.3f}" />',
+        '</g>',
+        _arrowhead(x_dim, y0, 0, y0 - y1),
+        _arrowhead(x_dim, y1, 0, y1 - y0),
+        _dim_text(x_dim - 1.2, (y0 + y1) / 2.0, text, rotate=-90),
+    ]
+    return ''.join(parts)
+
+
+def _diameter_dimension(cx, cy, radius, text, angle_deg=45.0, reach=9.0):
+    """
+    Diameter dimension as a leader off the circle, arrow on the circle
+    pointing in, value on a short horizontal shelf.
+    """
+    angle = math.radians(angle_deg)
+    ux, uy = math.cos(angle), math.sin(angle)
+    on_x, on_y = cx + radius * ux, cy + radius * uy
+    end_x, end_y = cx + (radius + reach) * ux, cy + (radius + reach) * uy
+    shelf = 5.0 if ux >= 0 else -5.0
+    return ''.join([
+        f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
+        f'<path d="M {on_x:.3f},{on_y:.3f} L {end_x:.3f},{end_y:.3f} '
+        f'L {end_x + shelf:.3f},{end_y:.3f}" />',
+        '</g>',
+        _arrowhead(on_x, on_y, ux, uy),
+        _dim_text(end_x + shelf * 0.5, end_y - 1.2, text,
+                  anchor='middle'),
+    ])
+
+
+def _format_dimension(value):
+    """Dimension values to one decimal, trailing zero dropped."""
+    text = f"{value:.1f}"
+    return text[:-2] if text.endswith('.0') else text
+
+
+def _parameter_values(params):
+    """
+    Every number the part was actually built from, flattened.
+
+    Used to tell a controlling diameter from an incidental one. A
+    projection is full of circles that are real geometry but nothing
+    anybody would dimension - the tangent circle where a shoulder fillet
+    meets a step, the edge of an end chamfer. On a stepped shaft those
+    come out as 22 and 18 mm and sit right next to the 25 and 20 that
+    the part is actually defined by.
+
+    Software normally cannot tell these apart, which is why automatic
+    dimensioning has a poor reputation. Here it can: the part was built
+    from named parameters, so a diameter that matches one of them is a
+    diameter somebody chose.
+    """
+    found = set()
+
+    def walk(value):
+        if isinstance(value, bool):
+            return
+        if isinstance(value, (int, float)):
+            found.add(round(float(value), 3))
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                walk(item)
+
+    walk(params)
+    return found
+
+
+def _is_controlling(diameter, values, tolerance=0.05):
+    return any(abs(diameter - value) <= tolerance for value in values)
+
+
+def _view_dimensions(name, measurement, circles, cell, scale, is_round,
+                     values=()):
+    """
+    Dimensions for one view, in page coordinates.
+
+    Deliberately restrained: overall extents plus the significant
+    diameters. A drawing carrying every dimension it could is harder to
+    read than one carrying the controlling few, and these parts are
+    defined by their catalog parameters anyway - the overall sizes and
+    the bores are what somebody checks.
+    """
+    if name == 'IsoView':
+        return ''            # pictorial views are never dimensioned
+
+    width, height, centre_x, centre_y = measurement
+    if width <= 1e-6 or height <= 1e-6:
+        return ''
+
+    cell_x, cell_y, cell_w, cell_h = cell
+    middle_x = cell_x + cell_w / 2.0
+    middle_y = cell_y + cell_h / 2.0
+
+    half_w = width * scale / 2.0
+    half_h = height * scale / 2.0
+    left, right = middle_x - half_w, middle_x + half_w
+    top, bottom = middle_y - half_h, middle_y + half_h
+
+    pieces = []
+
+    # Overall width, below. On a turned part this IS the diameter, so it
+    # gets the symbol - a bare "25" on a shaft would be ambiguous.
+    #
+    # Skipped on the axial view of a round part, where it would repeat
+    # the diameter the front view already gives. A dimension stated twice
+    # is a dimension that can disagree with itself.
+    if not (is_round and name == 'TopView'):
+        width_text = _format_dimension(width)
+        if is_round:
+            width_text = DIAMETER + width_text
+        pieces.append(_horizontal_dimension(left, right, bottom, bottom + 5.5,
+                                            width_text))
+
+    # Overall height, to the left. Skipped on an axial view of a round
+    # part, where it repeats the diameter already given.
+    #
+    # Compared with a relative tolerance, not exactly: a sprocket with an
+    # odd tooth count is not perfectly symmetric about both axes, so its
+    # width and height differ in the third decimal and an exact test
+    # let a duplicate diameter through.
+    same_both_ways = abs(width - height) < 0.005 * max(width, height, 1e-9)
+    if not (is_round and same_both_ways):
+        pieces.append(_vertical_dimension(top, bottom, left, left - 5.5,
+                                          _format_dimension(height)))
+
+    # Diameters: the largest bore or boss, and the smallest, which is
+    # almost always the shaft bore and the one that matters for fit.
+    if circles:
+        # Big enough to be worth an arrow at this scale, and not a repeat
+        # of the overall width already dimensioned above.
+        candidates = [(centre, radius) for centre, radius in circles
+                      if radius * scale >= 2.0
+                      and abs(2.0 * radius - width) > 0.01]
+
+        # Prefer diameters the part was actually specified with. Falling
+        # back to all of them keeps parts whose features are computed
+        # rather than typed - a gear's tip and root circles, say - from
+        # losing their dimensions entirely.
+        controlling = [item for item in candidates
+                       if _is_controlling(2.0 * item[1], values)]
+        chosen = controlling or candidates
+
+        picks = chosen[:1]
+        if len(chosen) > 1:
+            picks.append(chosen[-1])
+
+        for index, ((mx, my), radius) in enumerate(picks):
+            page_x = middle_x + (mx - centre_x) * scale
+            page_y = middle_y - (my - centre_y) * scale
+            pieces.append(_diameter_dimension(
+                page_x, page_y, radius * scale,
+                DIAMETER + _format_dimension(radius * 2.0),
+                angle_deg=45.0 if index == 0 else 215.0))
+
+    return ''.join(pieces)
+
+
 def _centre_marks(edges, overshoot=2.0, limit=12):
     """
     Centre marks on circular features. ISO 128 asks for these on every
@@ -206,22 +486,7 @@ def _centre_marks(edges, overshoot=2.0, limit=12):
     separate arcs share it to make it an axis. Fillets come in ones and
     twos; a tooth tip circle comes in dozens.
     """
-    groups = {}
-    for edge in edges:
-        curve = getattr(edge, 'Curve', None)
-        if type(curve).__name__ != 'Circle':
-            continue
-        centre = curve.Center
-        key = (round(centre.x, 3), round(centre.y, 3))
-        count, radius, closed = groups.get(key, (0, 0.0, False))
-        try:
-            is_closed = edge.isClosed()
-        except Exception:
-            is_closed = False
-        groups[key] = (count + 1, max(radius, curve.Radius), closed or is_closed)
-
-    circles = {key: radius for key, (count, radius, closed) in groups.items()
-               if closed or count >= 3}
+    circles = _circle_groups(edges)
     if not circles:
         return ''
 
@@ -351,7 +616,8 @@ def _fit_scale(measurements, cells=None):
 
 
 def _svg_sheet(template_text, placed, lines, scale, scale_label,
-               cells=None, table_rows=None, title=None, material='Steel'):
+               cells=None, table_rows=None, title=None, material='Steel',
+               is_round=False, values=()):
     """
     Drop the projected views and the annotation into the template.
 
@@ -362,7 +628,11 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
     """
     cells = cells or VIEW_CELLS
     body = []
-    for name, fragment, (_, _, centre_x, centre_y) in placed:
+    for entry in placed:
+        name, fragment, measurement = entry[0], entry[1], entry[2]
+        circles = entry[3] if len(entry) > 3 else {}
+        _, _, centre_x, centre_y = measurement
+
         cell_x, cell_y, cell_w, cell_h = cells[name]
         middle_x = cell_x + cell_w / 2.0
         middle_y = cell_y + cell_h / 2.0
@@ -372,6 +642,13 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
             f'<g transform="translate({offset_x:.4f},{offset_y:.4f}) '
             f'scale({scale:.6f},{-scale:.6f})">{fragment}</g>'
         )
+
+        # Dimensions go on OUTSIDE that group, in page units, so the text
+        # and arrowheads keep their size whatever the drawing scale is.
+        dims = _view_dimensions(name, measurement, circles, cells[name],
+                                scale, is_round, values)
+        if dims:
+            body.append(f'<g>{dims}</g>')
 
     note_x, note_y, _, note_h = NOTE_BLOCK
     leading = 3.3
@@ -514,6 +791,7 @@ def create_drawing(shape, part_type, params, output_dir,
 
         placed = []
         omitted = {}
+        circle_groups = {}
         for name, _ in directions:
             view = views[name]
             visible = _restyle_visible(TechDraw.viewPartAsSvg(view))
@@ -540,11 +818,22 @@ def create_drawing(shape, part_type, params, output_dir,
             centres = ''
             if name != 'IsoView':
                 try:
+                    circle_groups[name] = _circle_radii(view.getVisibleEdges())
                     centres = _centre_marks(view.getVisibleEdges())
                 except Exception:
                     centres = ''
 
-            placed.append((name, visible + hidden + centres, measurements[name]))
+            placed.append((name, visible + hidden + centres,
+                           measurements[name], circle_groups.get(name, {})))
+
+        # A turned part shows its diameter as the front view's width, so
+        # that dimension needs the diameter symbol rather than a bare
+        # number. Detected by the top view being as wide as it is tall
+        # and the same width as the front view.
+        front_w = measurements['FrontView'][0]
+        top_w, top_h = measurements['TopView'][0], measurements['TopView'][1]
+        is_round = (abs(top_w - top_h) < 0.05 * max(top_w, 1e-9)
+                    and abs(top_w - front_w) < 0.05 * max(front_w, 1e-9))
 
         notes = [f"{name}: hidden detail omitted ({count} edges), "
                  f"section required"
@@ -556,7 +845,8 @@ def create_drawing(shape, part_type, params, output_dir,
             handle.write(_svg_sheet(
                 template_text, placed, lines, scale, scale_label,
                 cells=cells, table_rows=table_rows, title=title,
-                material=material))
+                material=material, is_round=is_round,
+                values=_parameter_values(params)))
 
         return {'svg': svg_path, 'dxf': dxf_path, 'scale': scale_label}
     finally:
