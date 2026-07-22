@@ -440,8 +440,12 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     if circles:
         # Big enough to be worth an arrow at this scale, and not a repeat
         # of the overall width already dimensioned above.
+        # Big enough to carry a leader on paper. 1 mm of radius is
+        # about 2 mm of printed circle, which is still legible - the
+        # earlier 2.0 quietly dropped an 18 mm bolt hole from a 250 mm
+        # flange purely because the sheet was at 1:5.
         candidates = [(centre, radius) for centre, radius in circles
-                      if radius * scale >= 2.0
+                      if radius * scale >= 1.0
                       and abs(2.0 * radius - width) > 0.01]
 
         # Prefer diameters the part was actually specified with. Falling
