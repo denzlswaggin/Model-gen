@@ -1,0 +1,377 @@
+"""
+Dimension tables from the engineering standards this generator builds to.
+
+DELIBERATELY FreeCAD-FREE. parts_catalog.py promises it can be imported by
+plain CPython (that is what lets labview_api.py run inside LabVIEW's own
+Python session with no external process), and derive hooks are resolved
+through parts_catalog, so anything a derive hook touches must import
+cleanly without FreeCAD. Keep this module to data plus arithmetic.
+
+Every lookup raises ValueError with the valid options listed, rather than
+returning None. A derive hook runs AFTER coerce_args has done its min/max
+checking, so it is the last thing standing between a bad input and
+nonsense geometry - it has to fail loudly.
+
+--------------------------------------------------------------------------
+On the numbers
+--------------------------------------------------------------------------
+Values are nominal dimensions transcribed from the published standards and
+are good for modelling, visualisation and 3D printing. They are NOT a
+substitute for the standard itself: tolerance classes, fits and material
+condition are not represented here at all. Check against the actual
+standard or a supplier catalogue before anything gets manufactured.
+
+Entries marked APPROX are tooth-form details that vary between belt
+manufacturers. They produce a correct-looking and correctly-pitched
+pulley, but verify against your belt supplier's pulley specification
+before cutting metal.
+"""
+
+import math
+
+
+# --------------------------------------------------------------------------
+# ISO 4014 / ISO 4032 - metric coarse thread, hex bolt and nut dimensions
+#   size -> (nominal diameter d, coarse pitch P,
+#            width across flats s, bolt head height k)
+# Supersedes the M4-M10 METRIC_THREADS table in lib_fasteners.py.
+# --------------------------------------------------------------------------
+METRIC_THREADS = {
+    'M3':  (3.0,  0.5,   5.5,  2.0),
+    'M4':  (4.0,  0.7,   7.0,  2.8),
+    'M5':  (5.0,  0.8,   8.0,  3.5),
+    'M6':  (6.0,  1.0,  10.0,  4.0),
+    'M8':  (8.0,  1.25, 13.0,  5.3),
+    'M10': (10.0, 1.5,  16.0,  6.4),
+    'M12': (12.0, 1.75, 18.0,  7.5),
+    'M14': (14.0, 2.0,  21.0,  8.8),
+    'M16': (16.0, 2.0,  24.0, 10.0),
+    'M18': (18.0, 2.5,  27.0, 11.5),
+    'M20': (20.0, 2.5,  30.0, 12.5),
+    'M22': (22.0, 2.5,  34.0, 14.0),
+    'M24': (24.0, 3.0,  36.0, 15.0),
+}
+
+METRIC_SIZES = list(METRIC_THREADS)
+
+
+def metric_thread(size):
+    """ISO 4014 hex fastener dimensions for a coarse metric size."""
+    try:
+        d, pitch, across_flats, head_height = METRIC_THREADS[size]
+    except KeyError:
+        raise ValueError(
+            f"Unknown thread size {size!r}. Known: {', '.join(METRIC_SIZES)}"
+        )
+    return {
+        'diameter': d,
+        'pitch': pitch,
+        'across_flats': across_flats,
+        'head_height': head_height,
+        # ISO 68-1 profile: the minor diameter a tapped hole is modelled at.
+        'minor_diameter': d - 1.0825 * pitch,
+        'pitch_diameter': d - 0.6495 * pitch,
+    }
+
+
+# --------------------------------------------------------------------------
+# DIN 6885-1 - parallel keys and their keyways
+#   (shaft diameter upper bound, key width b, key height h,
+#    shaft keyway depth t1, hub keyway depth t2)
+#
+# Bands are "over the previous bound, up to and including this one".
+# t1 is measured from the shaft surface inwards; t2 from the bore surface
+# outwards, which is the "depth above bore" the V-belt pulley already asks
+# the user for by hand.
+# --------------------------------------------------------------------------
+PARALLEL_KEYS = [
+    (8.0,    2.0,  2.0,  1.2, 1.0),
+    (10.0,   3.0,  3.0,  1.8, 1.4),
+    (12.0,   4.0,  4.0,  2.5, 1.8),
+    (17.0,   5.0,  5.0,  3.0, 2.3),
+    (22.0,   6.0,  6.0,  3.5, 2.8),
+    (30.0,   8.0,  7.0,  4.0, 3.3),
+    (38.0,  10.0,  8.0,  5.0, 3.3),
+    (44.0,  12.0,  8.0,  5.0, 3.3),
+    (50.0,  14.0,  9.0,  5.5, 3.8),
+    (58.0,  16.0, 10.0,  6.0, 4.3),
+    (65.0,  18.0, 11.0,  7.0, 4.4),
+    (75.0,  20.0, 12.0,  7.5, 4.9),
+    (85.0,  22.0, 14.0,  9.0, 5.4),
+    (95.0,  25.0, 14.0,  9.0, 5.4),
+    (110.0, 28.0, 16.0, 10.0, 6.4),
+    (130.0, 32.0, 18.0, 11.0, 7.4),
+]
+
+_KEY_MIN_SHAFT = 6.0
+
+
+def parallel_key(shaft_diameter):
+    """
+    DIN 6885-1 keyway for a shaft (or bore) of this diameter.
+
+    'hub_depth' is what a gear, pulley or sprocket bore needs: how far the
+    keyway extends beyond the bore radius.
+    """
+    if shaft_diameter <= _KEY_MIN_SHAFT:
+        raise ValueError(
+            f"DIN 6885 keyways start above {_KEY_MIN_SHAFT:g} mm shaft "
+            f"diameter; got {shaft_diameter:g} mm"
+        )
+    for upper, width, height, shaft_depth, hub_depth in PARALLEL_KEYS:
+        if shaft_diameter <= upper:
+            return {
+                'width': width,
+                'height': height,
+                'shaft_depth': shaft_depth,
+                'hub_depth': hub_depth,
+            }
+    raise ValueError(
+        f"Shaft diameter {shaft_diameter:g} mm is above the largest DIN 6885 "
+        f"band in this table ({PARALLEL_KEYS[-1][0]:g} mm)"
+    )
+
+
+# --------------------------------------------------------------------------
+# DIN 471 - external retaining rings (circlips) for shafts
+#   shaft diameter -> (groove diameter d2, groove width m, ring thickness s)
+# --------------------------------------------------------------------------
+RETAINING_RINGS_EXTERNAL = {
+    6.0:  (5.7,  0.8,  0.7),
+    8.0:  (7.6,  0.9,  0.8),
+    10.0: (9.6,  1.1,  1.0),
+    12.0: (11.5, 1.1,  1.0),
+    15.0: (14.3, 1.1,  1.0),
+    16.0: (15.2, 1.1,  1.0),
+    20.0: (19.0, 1.35, 1.2),
+    25.0: (23.9, 1.35, 1.2),
+    30.0: (28.6, 1.6,  1.5),
+    35.0: (33.0, 1.85, 1.75),
+    40.0: (37.5, 1.85, 1.75),
+    45.0: (42.5, 1.85, 1.75),
+    50.0: (47.0, 2.15, 2.0),
+    55.0: (52.0, 2.15, 2.0),
+    60.0: (57.0, 2.15, 2.0),
+}
+
+
+def retaining_ring_groove(shaft_diameter, tolerance=0.5):
+    """
+    DIN 471 groove for the nearest tabulated shaft size.
+
+    Retaining rings are made for specific nominal shaft diameters, not for
+    arbitrary ones, so this snaps to the nearest listed size and refuses if
+    the shaft is further than 'tolerance' from any of them - a groove cut
+    for the wrong ring is worse than no groove.
+    """
+    nearest = min(RETAINING_RINGS_EXTERNAL, key=lambda d: abs(d - shaft_diameter))
+    if abs(nearest - shaft_diameter) > tolerance:
+        sizes = ', '.join(f"{d:g}" for d in sorted(RETAINING_RINGS_EXTERNAL))
+        raise ValueError(
+            f"No DIN 471 ring for a {shaft_diameter:g} mm shaft "
+            f"(nearest is {nearest:g}). Available: {sizes}"
+        )
+    groove_diameter, groove_width, ring_thickness = RETAINING_RINGS_EXTERNAL[nearest]
+    return {
+        'nominal_shaft': nearest,
+        'groove_diameter': groove_diameter,
+        'groove_width': groove_width,
+        'ring_thickness': ring_thickness,
+        'groove_depth': (shaft_diameter - groove_diameter) / 2.0,
+    }
+
+
+# --------------------------------------------------------------------------
+# ISO 606 - roller chain
+#   designation -> (pitch p, roller diameter d1, inner width b1,
+#                   plate thickness)
+# B series is the European/British range, A series the ANSI one.
+# --------------------------------------------------------------------------
+ROLLER_CHAINS = {
+    '05B': (8.000,   5.00,  3.00, 0.8),
+    '06B': (9.525,   6.35,  5.72, 1.3),
+    '08B': (12.700,  8.51,  7.75, 1.6),
+    '10B': (15.875, 10.16,  9.65, 1.7),
+    '12B': (19.050, 12.07, 11.68, 1.8),
+    '16B': (25.400, 15.88, 17.02, 4.0),
+    '20B': (31.750, 19.05, 19.56, 4.5),
+    '35':  (9.525,   5.08,  4.68, 1.3),
+    '40':  (12.700,  7.92,  7.85, 1.5),
+    '50':  (15.875, 10.16,  9.40, 2.0),
+    '60':  (19.050, 11.91, 12.57, 2.4),
+}
+
+CHAIN_SIZES = list(ROLLER_CHAINS)
+
+
+def roller_chain(designation):
+    """ISO 606 / ANSI B29.1 chain dimensions."""
+    try:
+        pitch, roller_diameter, inner_width, plate_thickness = ROLLER_CHAINS[designation]
+    except KeyError:
+        raise ValueError(
+            f"Unknown chain {designation!r}. Known: {', '.join(CHAIN_SIZES)}"
+        )
+    return {
+        'pitch': pitch,
+        'roller_diameter': roller_diameter,
+        'inner_width': inner_width,
+        'plate_thickness': plate_thickness,
+        # ISO 606 seating curve: the pocket the roller sits in is cut
+        # slightly larger than the roller so the chain can articulate.
+        'seating_radius': 0.505 * roller_diameter,
+        # Tooth is kept just inside the chain's inner width so the link
+        # plates clear the sprocket body.
+        'tooth_width': 0.93 * inner_width,
+    }
+
+
+def sprocket_pitch_diameter(pitch, teeth):
+    """ISO 606 sprocket pitch diameter: the chain wraps as a polygon."""
+    if teeth < 6:
+        raise ValueError("A roller chain sprocket needs at least 6 teeth")
+    return pitch / math.sin(math.pi / teeth)
+
+
+# --------------------------------------------------------------------------
+# Synchronous (timing) belt profiles
+#   profile -> dict of tooth geometry
+#
+# 'pld' is the PITCH LINE DIFFERENTIAL, and it is the detail that separates
+# a real pulley from a fake one. A timing belt's pitch line sits above the
+# root of its teeth, i.e. OUTSIDE the pulley, so the pulley's outside
+# diameter is SMALLER than its pitch diameter:
+#
+#       pitch_diameter = pitch * teeth / pi
+#       outside_diameter = pitch_diameter - 2 * pld
+#
+# Ignore it and the drive is geometrically wrong even though it looks right.
+#
+# HTD and GT are curvilinear (rounded) teeth described by a radius; T
+# profiles are trapezoidal and described by a flank angle.
+# --------------------------------------------------------------------------
+TIMING_BELTS = {
+    #                pitch   pld     groove_depth  form      radius/angle
+    'GT2':   {'pitch': 2.0,  'pld': 0.2540, 'groove_depth': 0.76, 'form': 'curvilinear', 'groove_radius': 0.95},   # APPROX radius
+    'HTD3M': {'pitch': 3.0,  'pld': 0.3810, 'groove_depth': 1.17, 'form': 'curvilinear', 'groove_radius': 1.39},   # APPROX radius
+    'HTD5M': {'pitch': 5.0,  'pld': 0.5715, 'groove_depth': 2.06, 'form': 'curvilinear', 'groove_radius': 2.33},   # APPROX radius
+    'HTD8M': {'pitch': 8.0,  'pld': 0.6858, 'groove_depth': 3.38, 'form': 'curvilinear', 'groove_radius': 3.65},   # APPROX radius
+    'T5':    {'pitch': 5.0,  'pld': 0.5000, 'groove_depth': 1.20, 'form': 'trapezoidal', 'flank_angle': 40.0, 'top_width': 2.65},
+    'T10':   {'pitch': 10.0, 'pld': 1.0000, 'groove_depth': 2.50, 'form': 'trapezoidal', 'flank_angle': 40.0, 'top_width': 5.30},
+}
+
+BELT_PROFILES = list(TIMING_BELTS)
+
+
+def timing_belt(profile):
+    """Synchronous belt tooth geometry. See the module note on APPROX."""
+    try:
+        return dict(TIMING_BELTS[profile])
+    except KeyError:
+        raise ValueError(
+            f"Unknown belt profile {profile!r}. Known: {', '.join(BELT_PROFILES)}"
+        )
+
+
+def pulley_diameters(profile, teeth):
+    """
+    Pitch and outside diameter for a timing pulley, applying the PLD.
+
+    Returned separately because the pitch diameter is what the drive
+    calculation uses and the outside diameter is what actually gets cut.
+    """
+    if teeth < 6:
+        raise ValueError("A timing pulley needs at least 6 teeth")
+    belt = timing_belt(profile)
+    pitch_diameter = belt['pitch'] * teeth / math.pi
+    return {
+        'pitch_diameter': pitch_diameter,
+        'outside_diameter': pitch_diameter - 2.0 * belt['pld'],
+    }
+
+
+# --------------------------------------------------------------------------
+# ISO 53 / DIN 867 - involute spur gear geometry
+#
+# Pure arithmetic, so it lives here rather than in lib_common: a derive
+# hook can use it, and it can be checked without FreeCAD.
+# --------------------------------------------------------------------------
+
+def involute(alpha):
+    """
+    Involute function inv(a) = tan(a) - a, with 'alpha' in radians.
+
+    This is what positions the tooth flank correctly. The involute curve
+    is generated from the BASE circle, but tooth thickness is specified at
+    the PITCH circle, and inv() is the angular difference between the two.
+    """
+    return math.tan(alpha) - alpha
+
+
+def gear_geometry(module, teeth, pressure_angle=20.0, profile_shift=0.0,
+                  addendum_factor=1.0, dedendum_factor=1.25):
+    """
+    Every radius and angle needed to draw one involute spur gear tooth.
+
+    module          - tooth size; pitch diameter = module * teeth
+    teeth           - tooth count
+    pressure_angle  - degrees, 20 is the modern standard (14.5 is legacy)
+    profile_shift   - x, in modules. Positive shifts the tooth outward and
+                      is how gears with few teeth avoid undercutting.
+
+    'angular_tooth_half_thickness' is measured at the BASE circle, which
+    is where the flank is drawn from, so it already folds in inv().
+    """
+
+    if teeth < 3:
+        raise ValueError("A gear must have at least 3 teeth")
+    if module <= 0:
+        raise ValueError("Module must be positive")
+    if not 0 < pressure_angle < 45:
+        raise ValueError("Pressure angle must be between 0 and 45 degrees")
+
+    alpha = math.radians(pressure_angle)
+    pitch_radius = module * teeth / 2.0
+    base_radius = pitch_radius * math.cos(alpha)
+    tip_radius = pitch_radius + module * (addendum_factor + profile_shift)
+    root_radius = pitch_radius - module * (dedendum_factor - profile_shift)
+
+    if root_radius <= 0:
+        raise ValueError(
+            f"{teeth} teeth at module {module:g} gives a negative root radius; "
+            f"increase the tooth count or the profile shift"
+        )
+    if tip_radius <= base_radius:
+        raise ValueError(
+            "Tip circle falls inside the base circle - there is no involute "
+            "flank to draw. Increase the profile shift."
+        )
+
+    # Tooth thickness at the pitch circle, as an angle. Profile shift adds
+    # material symmetrically about the pitch point, hence the 2*x*tan term.
+    half_thickness_pitch = (math.pi / 2.0 + 2.0 * profile_shift * math.tan(alpha)) / teeth
+
+    return {
+        'pitch_radius': pitch_radius,
+        'base_radius': base_radius,
+        'tip_radius': tip_radius,
+        'root_radius': root_radius,
+        'pressure_angle_rad': alpha,
+        'angular_pitch': 2.0 * math.pi / teeth,
+        'half_thickness_pitch': half_thickness_pitch,
+        # Rotate the flank by this to put the tooth symmetric about +X.
+        'half_thickness_base': half_thickness_pitch + involute(alpha),
+        # Undercut warning threshold for a standard full-depth tooth.
+        'undercut_risk': teeth < (2.0 * addendum_factor / (math.sin(alpha) ** 2)) - profile_shift * 2,
+    }
+
+
+if __name__ == '__main__':
+    # Sanity print - no FreeCAD needed, so this runs under any CPython.
+    print(f"{len(METRIC_THREADS)} thread sizes, {len(PARALLEL_KEYS)} key bands, "
+          f"{len(ROLLER_CHAINS)} chains, {len(TIMING_BELTS)} belt profiles")
+    print('M12          ->', metric_thread('M12'))
+    print('key d=25     ->', parallel_key(25.0))
+    print('circlip d=20 ->', retaining_ring_groove(20.0))
+    print('08B          ->', roller_chain('08B'))
+    print('HTD5M z=20   ->', pulley_diameters('HTD5M', 20))

@@ -66,6 +66,17 @@ METRIC_SIZES = ['M4', 'M5', 'M6', 'M8', 'M10']
 #                 parameter values, printed on the drawing
 #   extra_args  - fixed trailing positional args appended after the user's
 #                 parameters (some older lib functions take an unused p4)
+#   derive      - optional "module:function" that expands the handful of
+#                 parameters the UI collects into the full argument set the
+#                 geometry function takes. See resolve_args below. Lets a
+#                 part offer a designation ('08B', 'HTD5M') plus a few
+#                 dimensions instead of 25 raw numbers.
+#                 MUST live in a FreeCAD-free module (standards.py): the
+#                 hook also runs inside labview_api.validate, which loads
+#                 in LabVIEW's own Python session where FreeCAD is absent.
+#   deflection  - optional (linear, angular) mesh fineness override for the
+#                 STL. Omitted means core_tools picks the default. Coarsen
+#                 it on high tooth counts or the LabVIEW 3D preview crawls.
 #   params      - ordered list; index i here IS index i of the LabVIEW
 #                 "Measurements" array, which is what kills the guesswork
 CATALOG = {
@@ -247,11 +258,21 @@ def get_part(part_id):
         raise ValueError(f"Unknown part type: {part_id}. Known parts: {known}")
 
 
-def load_factory(spec):
-    """Resolve "module:function" into the actual callable (imports on demand)."""
-    module_name, _, func_name = spec['factory'].partition(':')
+def load_hook(dotted):
+    """Resolve "module:function" into a callable, importing on demand."""
+    module_name, _, func_name = dotted.partition(':')
+    if not module_name or not func_name:
+        raise ValueError(f"Malformed hook {dotted!r}, expected 'module:function'")
     module = importlib.import_module(module_name)
-    return getattr(module, func_name)
+    try:
+        return getattr(module, func_name)
+    except AttributeError:
+        raise ValueError(f"{module_name} has no function {func_name!r}")
+
+
+def load_factory(spec):
+    """Resolve the part's geometry function (imports FreeCAD-using libs on demand)."""
+    return load_hook(spec['factory'])
 
 
 def coerce_args(spec, raw_args):
@@ -296,6 +317,70 @@ def coerce_args(spec, raw_args):
         named[param['name']] = value
 
     return values + list(spec.get('extra_args', [])), named
+
+
+def resolve_args(spec, raw_args):
+    """
+    Turn LabVIEW's raw strings into the exact call the geometry function
+    expects. This is THE entry point - both freecad_worker (which builds
+    the shape) and labview_api.validate (which pre-flights it) go through
+    here, so the dialog can never disagree with what the backend does.
+
+    Returns (call_args, call_kwargs, values):
+      * without a derive hook - positional args, exactly as before
+      * with one              - keyword args from the hook, which is what
+                                decouples UI parameter order from the
+                                geometry function's signature
+
+    'values' is what the drawing's parameter block prints: the derived
+    dimensions when there are any, because a blueprint should show
+    "pitch 12.7, 19 teeth", not "chain 08B".
+
+    Note that a derive hook runs AFTER coerce_args, so its outputs have
+    NOT been through the catalog's min/max checks - a hook that computes
+    an impossible dimension has to raise ValueError itself. Anything else
+    it raises is wrapped, so a typo in a hook surfaces as a readable UI
+    message instead of a bare KeyError.
+    """
+    call_args, values = coerce_args(spec, raw_args)
+
+    dotted = spec.get('derive')
+    if not dotted:
+        return call_args, {}, values
+
+    hook = load_hook(dotted)
+    try:
+        derived = hook(dict(values))
+    except ValueError:
+        raise
+    except Exception as error:
+        raise ValueError(f"{dotted} failed: {type(error).__name__}: {error}")
+
+    if not isinstance(derived, dict):
+        raise ValueError(f"{dotted} must return a dict, got {type(derived).__name__}")
+
+    merged = dict(values)
+    merged.update(derived)
+    return [], derived, merged
+
+
+def mesh_settings(spec):
+    """
+    (linear, angular) STL deflection for this part, or None to let
+    core_tools choose. Fine meshes are the difference between a crisp
+    preview and a multi-megabyte STL that makes the LabVIEW 3D Picture
+    control crawl, so a part with a lot of small features can coarsen it.
+    """
+    deflection = spec.get('deflection')
+    if deflection is None:
+        return None
+    try:
+        linear, angular = deflection
+        return float(linear), float(angular)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"'deflection' must be a (linear, angular) pair, got {deflection!r}"
+        )
 
 
 # --------------------------------------------------------------------------
