@@ -126,8 +126,12 @@ def validate(part_id, values):
     readable problem description. LabVIEW just tests for an empty string -
     no parsing, no error codes.
 
-    This runs the SAME coerce_args the worker runs, so the dialog can never
-    disagree with what the backend would have done.
+    This runs the SAME resolve_args the worker runs - including the part's
+    derive hook - so the dialog can never disagree with what the backend
+    would have done. Validating with coerce_args alone would miss every
+    error a derive hook raises, and those are exactly the ones the user
+    cannot see coming (a chain designation that needs more teeth than
+    asked for, a bore too small for its keyway).
     """
     try:
         spec = parts_catalog.get_part(part_id)
@@ -140,7 +144,7 @@ def validate(part_id, values):
         raw.pop()
 
     try:
-        parts_catalog.coerce_args(spec, raw)
+        parts_catalog.resolve_args(spec, raw)
     except ValueError as error:
         return str(error)
     return ''

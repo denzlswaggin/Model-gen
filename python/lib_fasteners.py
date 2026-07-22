@@ -1,6 +1,8 @@
 import FreeCAD
 import Part
 import math
+
+import lib_common
 from core_tools import EPS
 
 # Metric thread database
@@ -85,11 +87,7 @@ def create_precision_shoulder_screw(d, b, ds, l, dk, k, s, t, r1, g1, g2, chamf)
 
     # Finální operace
     result = screw_body.cut(socket_tool)
-    result.sewShape()
-    result = result.removeSplitter()
-    result.fix(1e-6, 1e-6, 1e-6)
-    
-    return result
+    return lib_common.finish(result)
 
 def create_hex_bolt(thread_size, bolt_length):
     if thread_size not in METRIC_THREADS:
@@ -118,8 +116,7 @@ def create_hex_bolt(thread_size, bolt_length):
     shaft.translate(FreeCAD.Vector(0, 0, head_height - EPS))
 
     bolt = head.fuse(shaft)
-    bolt.sewShape()
-    return bolt.removeSplitter()
+    return lib_common.finish(bolt)
 
 
 def create_socket_head_screw(thread_size, screw_length):
@@ -153,9 +150,11 @@ def create_socket_head_screw(thread_size, screw_length):
     shaft = Part.makeCylinder(shaft_radius, screw_length + EPS)
     shaft.translate(FreeCAD.Vector(0, 0, -screw_length))
 
+    # Not sewn here. Sewing mid-build turns the solid into a Shell, and
+    # cutting a shell yields a shell, so the finished screw could never
+    # be promoted back to a Solid. All sewing happens once, at the end,
+    # in lib_common.finish.
     body = head.fuse(shaft)
-    body.sewShape()
-    body = body.removeSplitter()
 
     # Hex socket: a hexagonal prism cut down from the top of the head.
     # Extends EPS above the top face (clean open cut at the surface),
@@ -175,10 +174,7 @@ def create_socket_head_screw(thread_size, screw_length):
     socket_tool.translate(FreeCAD.Vector(0, 0, head_height - socket_depth))
 
     result = body.cut(socket_tool)
-    result.sewShape()
-    result = result.removeSplitter()
-    result.fix(1e-6, 1e-6, 1e-6)
-    return result
+    return lib_common.finish(result)
 
 
 def vytvor_hridel(p1, p2, p3, p4):
@@ -186,8 +182,7 @@ def vytvor_hridel(p1, p2, p3, p4):
     hridel = Part.makeCylinder(p2, p3 + EPS)
     hridel.translate(FreeCAD.Vector(0, 0, 2 - EPS))
     vysledek = priruba.fuse(hridel)
-    vysledek.sewShape()
-    return vysledek.removeSplitter()
+    return lib_common.finish(vysledek)
 
 
 def vytvor_podlozku(p1, p2, p3, p4):
@@ -195,8 +190,7 @@ def vytvor_podlozku(p1, p2, p3, p4):
     vnitrni_valec = Part.makeCylinder(p1, p3 + 2 * EPS)
     vnitrni_valec.translate(FreeCAD.Vector(0, 0, -EPS))
     vysledek = vnejsi_valec.cut(vnitrni_valec)
-    vysledek.sewShape()
-    return vysledek.removeSplitter()
+    return lib_common.finish(vysledek)
 
 
 def vytvor_l_profil(p1, p2, p3, p4):
@@ -204,8 +198,7 @@ def vytvor_l_profil(p1, p2, p3, p4):
     vyrez = Part.makeBox((p1 - p4) + EPS, p2 + 2 * EPS, (p3 - p4) + EPS)
     vyrez.translate(FreeCAD.Vector(p4, -EPS, p4))
     vysledek = plny_blok.cut(vyrez)
-    vysledek.sewShape()
-    return vysledek.removeSplitter()
+    return lib_common.finish(vysledek)
 
 
 def vytvor_housing(p1, p2, p3, p4):
@@ -213,5 +206,4 @@ def vytvor_housing(p1, p2, p3, p4):
     vnitrni = Part.makeBox(p1 - 2 * p4, p2 - 2 * p4, p3 - p4 + EPS)
     vnitrni.translate(FreeCAD.Vector(p4, p4, p4))
     vysledek = vnejsi.cut(vnitrni)
-    vysledek.sewShape()
-    return vysledek.removeSplitter()
+    return lib_common.finish(vysledek)

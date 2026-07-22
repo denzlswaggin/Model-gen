@@ -1,0 +1,1125 @@
+"""
+Smoke tests for the catalog, the standards tables and the shared geometry.
+
+Run with FreeCAD's interpreter, which is the one the worker uses:
+
+    "C:/Program Files/FreeCAD 1.1/bin/python.exe" test_parts.py
+
+The catalog and standards checks also run under plain CPython; the
+geometry ones skip themselves when FreeCAD is missing, so this is still
+worth running inside LabVIEW's Python session to prove the FreeCAD-free
+promise has not been broken.
+
+Why this exists: tooth profiles are tangent-arc constructions, and a
+tangency that is slightly off produces a wire that will not close and a
+Part.Face that throws - usually only at a tooth count nobody tried by
+hand. Building every part at its defaults after each change is the
+cheapest way to catch that.
+
+No pytest: this project has no test dependency and the existing
+test_model.py / test_drawing.py are plain scripts, so this matches.
+Exits non-zero if anything fails, which is what a build step wants.
+"""
+
+import math
+import os
+import sys
+import traceback
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import parts_catalog
+import standards
+
+try:
+    import FreeCAD
+    import Part
+    import lib_common
+    HAVE_FREECAD = True
+except ImportError:
+    HAVE_FREECAD = False
+
+
+PASSED = []
+FAILED = []
+SKIPPED = []
+
+
+def check(name, function):
+    """Run one check, record the outcome, never stop the run."""
+    try:
+        function()
+    except Exception as error:
+        FAILED.append((name, f"{type(error).__name__}: {error}",
+                       traceback.format_exc()))
+    else:
+        PASSED.append(name)
+
+
+def expect_raises(exception, function, *args, **kwargs):
+    try:
+        function(*args, **kwargs)
+    except exception:
+        return
+    raise AssertionError(
+        f"expected {exception.__name__} from {function.__name__}, got none"
+    )
+
+
+def close(actual, expected, tolerance=1e-6, what='value'):
+    if abs(actual - expected) > tolerance:
+        raise AssertionError(f"{what}: expected {expected!r}, got {actual!r}")
+
+
+# --------------------------------------------------------------------------
+# Standards tables - no FreeCAD
+# --------------------------------------------------------------------------
+
+def test_metric_threads():
+    m8 = standards.metric_thread('M8')
+    close(m8['across_flats'], 13.0, what='M8 across flats')
+    close(m8['pitch'], 1.25, what='M8 pitch')
+    # ISO 68-1 minor diameter, the size a tapped hole is modelled at.
+    close(m8['minor_diameter'], 8.0 - 1.0825 * 1.25, what='M8 minor diameter')
+    expect_raises(ValueError, standards.metric_thread, 'M7')
+
+
+def test_parallel_keys():
+    # DIN 6885 bands are "over the previous bound, up to this one", so a
+    # diameter sitting exactly on a boundary belongs to the LOWER band.
+    close(standards.parallel_key(22.0)['width'], 6.0, what='key at d=22')
+    close(standards.parallel_key(22.1)['width'], 8.0, what='key at d=22.1')
+    close(standards.parallel_key(25.0)['hub_depth'], 3.3, what='hub depth at d=25')
+    expect_raises(ValueError, standards.parallel_key, 5.0)      # below table
+    expect_raises(ValueError, standards.parallel_key, 500.0)    # above table
+
+
+def test_retaining_rings():
+    groove = standards.retaining_ring_groove(20.0)
+    close(groove['groove_diameter'], 19.0, what='DIN 471 groove at d=20')
+    close(groove['groove_depth'], 0.5, what='groove depth at d=20')
+    # Rings exist only in nominal sizes; a shaft between them must fail
+    # rather than silently snap to a groove the ring will not sit in.
+    expect_raises(ValueError, standards.retaining_ring_groove, 22.5)
+
+
+def test_roller_chain():
+    chain = standards.roller_chain('08B')
+    close(chain['pitch'], 12.7, what='08B pitch')
+    close(chain['roller_diameter'], 8.51, what='08B roller')
+    # ISO 606 pitch diameter: chain wraps the sprocket as a polygon.
+    close(standards.sprocket_pitch_diameter(12.7, 19),
+          12.7 / math.sin(math.pi / 19), what='08B z=19 pitch diameter')
+    expect_raises(ValueError, standards.roller_chain, '09B')
+    expect_raises(ValueError, standards.sprocket_pitch_diameter, 12.7, 4)
+
+
+def test_timing_belt_pld():
+    # The PLD check: a timing pulley's outside diameter must come out
+    # SMALLER than its pitch diameter. Getting this backwards is the
+    # classic way to produce a pulley that looks right and is not.
+    for profile in standards.BELT_PROFILES:
+        sizes = standards.pulley_diameters(profile, 20)
+        if sizes['outside_diameter'] >= sizes['pitch_diameter']:
+            raise AssertionError(f"{profile}: PLD not applied")
+    sizes = standards.pulley_diameters('HTD5M', 20)
+    close(sizes['pitch_diameter'], 5.0 * 20 / math.pi, what='HTD5M z=20 PD')
+    close(sizes['outside_diameter'], 5.0 * 20 / math.pi - 2 * 0.5715,
+          what='HTD5M z=20 OD')
+    expect_raises(ValueError, standards.pulley_diameters, 'HTD5M', 3)
+
+
+def test_gear_geometry():
+    gear = standards.gear_geometry(2.0, 24)
+    close(gear['pitch_radius'], 24.0, what='m2 z24 pitch radius')
+    close(gear['base_radius'], 24.0 * math.cos(math.radians(20)),
+          what='m2 z24 base radius')
+    close(gear['tip_radius'], 26.0, what='m2 z24 tip radius')
+    close(gear['root_radius'], 21.5, what='m2 z24 root radius')
+    # Tooth thickness at the pitch circle is half the circular pitch on an
+    # unshifted gear, i.e. the tooth and the gap are equal.
+    close(gear['half_thickness_pitch'] * gear['pitch_radius'],
+          math.pi * 2.0 / 4.0, what='m2 z24 half tooth thickness')
+    expect_raises(ValueError, standards.gear_geometry, 2.0, 2)
+    expect_raises(ValueError, standards.gear_geometry, 2.0, 24, pressure_angle=90)
+
+
+# --------------------------------------------------------------------------
+# Catalog wiring - no FreeCAD
+# --------------------------------------------------------------------------
+
+def test_catalog_integrity():
+    for part_id, spec in parts_catalog.CATALOG.items():
+        if spec['category'] not in parts_catalog.CATEGORY_ORDER:
+            raise AssertionError(f"{part_id}: category {spec['category']!r} "
+                                 f"is not in CATEGORY_ORDER")
+        if ':' not in spec['factory']:
+            raise AssertionError(f"{part_id}: factory must be 'module:function'")
+        if not spec['params']:
+            raise AssertionError(f"{part_id}: has no parameters")
+
+        names = [p['name'] for p in spec['params']]
+        if len(names) != len(set(names)):
+            raise AssertionError(f"{part_id}: duplicate parameter names")
+
+        for param in spec['params']:
+            if param['type'] == 'enum':
+                if param['default'] not in param['options']:
+                    raise AssertionError(
+                        f"{part_id}.{param['name']}: default "
+                        f"{param['default']!r} is not one of its options"
+                    )
+            elif not param['min'] <= float(param['default']) <= param['max']:
+                raise AssertionError(
+                    f"{part_id}.{param['name']}: default {param['default']} "
+                    f"is outside its own min/max"
+                )
+
+
+def test_defaults_resolve():
+    """Every part's defaults must survive coerce + derive."""
+    for part_id, spec in parts_catalog.CATALOG.items():
+        raw = [str(p['default']) for p in spec['params']]
+        args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+        if not args and not kwargs:
+            raise AssertionError(f"{part_id}: resolved to no arguments at all")
+        if spec.get('derive') and not kwargs:
+            raise AssertionError(f"{part_id}: derive hook returned nothing")
+
+
+def test_resolve_without_derive_is_unchanged():
+    """A part with no derive hook must behave exactly as it did before."""
+    spec = parts_catalog.get_part('hex_bolt')
+    legacy, _ = parts_catalog.coerce_args(spec, ['M8', '30'])
+    args, kwargs, _ = parts_catalog.resolve_args(spec, ['M8', '30'])
+    if args != legacy or kwargs:
+        raise AssertionError(f"hex_bolt: {args}/{kwargs} != legacy {legacy}")
+
+
+def test_resolve_rejects_bad_input():
+    spec = parts_catalog.get_part('hex_bolt')
+    expect_raises(ValueError, parts_catalog.resolve_args, spec, ['M8'])
+    expect_raises(ValueError, parts_catalog.resolve_args, spec, ['M7', '30'])
+    expect_raises(ValueError, parts_catalog.resolve_args, spec, ['M8', 'wide'])
+    expect_raises(ValueError, parts_catalog.resolve_args, spec, ['M8', '-5'])
+
+
+def test_derive_hook_contract():
+    """A hook that misbehaves must produce a readable message, not a crash."""
+    spec = {
+        'params': [parts_catalog._f('x', 'X', 1.0)],
+        'derive': 'test_parts:_derive_returns_junk',
+    }
+    expect_raises(ValueError, parts_catalog.resolve_args, spec, ['1.0'])
+
+    spec['derive'] = 'test_parts:_derive_explodes'
+    expect_raises(ValueError, parts_catalog.resolve_args, spec, ['1.0'])
+
+    spec['derive'] = 'test_parts:_no_such_function'
+    expect_raises(ValueError, parts_catalog.resolve_args, spec, ['1.0'])
+
+    spec['derive'] = 'test_parts:_derive_doubles'
+    _, kwargs, values = parts_catalog.resolve_args(spec, ['2.5'])
+    close(kwargs['doubled'], 5.0, what='derived value')
+    # The drawing block should see the DERIVED dimensions, not just the
+    # handful the user typed.
+    if 'doubled' not in values:
+        raise AssertionError("derived values missing from the drawing dict")
+
+
+def _derive_doubles(values):
+    return {'doubled': values['x'] * 2}
+
+
+def _derive_returns_junk(values):
+    return [1, 2, 3]
+
+
+def _derive_explodes(values):
+    raise KeyError('missing_thing')
+
+
+def test_mesh_settings():
+    if parts_catalog.mesh_settings({'label': 'no override'}) is not None:
+        raise AssertionError("a part without 'deflection' must return None")
+    if parts_catalog.mesh_settings({'deflection': (0.02, 0.2)}) != (0.02, 0.2):
+        raise AssertionError("deflection override not passed through")
+    expect_raises(ValueError, parts_catalog.mesh_settings, {'deflection': 0.02})
+
+
+def test_labview_api_is_freecad_free():
+    """
+    The UI half must import with no FreeCAD anywhere near it - that is
+    what lets it run inside LabVIEW's own Python session as one node
+    instead of an external process.
+    """
+    import labview_api
+    if not labview_api.list_categories():
+        raise AssertionError("list_categories returned nothing")
+    for part_id, spec in parts_catalog.CATALOG.items():
+        rows = labview_api.get_part_ui(part_id)
+        if len(rows.split('\n')) != len(spec['params']):
+            raise AssertionError(f"{part_id}: guide row count does not match "
+                                 f"its parameter count")
+        defaults = '\n'.join(str(p['default']) for p in spec['params'])
+        problem = labview_api.validate(part_id, defaults)
+        if problem:
+            raise AssertionError(f"{part_id}: own defaults rejected - {problem}")
+
+
+# --------------------------------------------------------------------------
+# Shared geometry - needs FreeCAD
+# --------------------------------------------------------------------------
+
+def test_vector_helpers_do_not_mutate():
+    """
+    FreeCAD's Vector.normalize() and .multiply() mutate in place. If a
+    helper ever calls one on a shared constant, every later caller gets a
+    corrupted axis - a bug that shows up as parts silently built on the
+    wrong plane, far from the code that caused it.
+    """
+    before = (lib_common.Z_AXIS.x, lib_common.Z_AXIS.y, lib_common.Z_AXIS.z)
+    lib_common.bolt_circle_tool(50.0, 6.0, 4, 10.0)
+    lib_common.keyway_tool(20.0, 30.0)
+    lib_common.obround_slot_tool(20.0, 10.0, 5.0)
+    after = (lib_common.Z_AXIS.x, lib_common.Z_AXIS.y, lib_common.Z_AXIS.z)
+    if before != after:
+        raise AssertionError(f"Z_AXIS was mutated: {before} -> {after}")
+
+
+def test_hex_prism():
+    prism = lib_common.hex_prism(13.0, 5.3)
+    if not prism.isValid():
+        raise AssertionError("hex prism is not a valid shape")
+    # Regular hexagon area = (sqrt(3)/2) * s^2 for across-flats s.
+    close(prism.Volume, (math.sqrt(3) / 2.0) * 13.0 ** 2 * 5.3,
+          tolerance=1e-3, what='M8 hex head volume')
+    expect_raises(ValueError, lib_common.hex_prism, 0, 5)
+
+
+def test_bolt_circle():
+    tool = lib_common.bolt_circle_tool(75.0, 9.0, 4, 10.0)
+    if len(tool.Solids) != 4:
+        raise AssertionError(f"expected 4 holes, got {len(tool.Solids)}")
+    # Every hole must sit on the bolt circle, which is what catches the
+    # in-place-multiply bug: with it, holes 2..n land at the origin.
+    for solid in tool.Solids:
+        centre = solid.CenterOfMass
+        close(math.hypot(centre.x, centre.y), 37.5, tolerance=1e-6,
+              what='hole distance from axis')
+    expect_raises(ValueError, lib_common.bolt_circle_tool, 75.0, 9.0, 0, 10.0)
+
+
+def test_obround_slot():
+    slot = lib_common.obround_slot_tool(18.0, 13.0, 15.0)
+    if not slot.isValid():
+        raise AssertionError("slot tool is not valid")
+    if slot.BoundBox.XLength < 18.0 - 1e-6:
+        raise AssertionError("slot is shorter than requested")
+
+    # Degenerate case: length == width must give a plain round hole.
+    hole = lib_common.obround_slot_tool(13.0, 13.0, 15.0)
+    close(hole.BoundBox.XLength, 13.0, tolerance=1e-6, what='round hole width')
+    expect_raises(ValueError, lib_common.obround_slot_tool, 5.0, 13.0, 15.0)
+
+
+def test_keyway_from_standard():
+    # A 25 mm bore takes an 8 mm wide key, 3.3 mm above the bore.
+    tool = lib_common.keyway_tool(25.0, 40.0)
+    if not tool.isValid():
+        raise AssertionError("keyway tool is not valid")
+    close(tool.BoundBox.XLength, 8.0, tolerance=1e-6, what='keyway width')
+    # Bore radius 12.5 + 3.3 above it.
+    close(tool.BoundBox.YMax, 15.8, tolerance=1e-6, what='keyway crest')
+    expect_raises(ValueError, lib_common.keyway_tool, 4.0, 40.0)
+
+
+def test_chamfer_tool():
+    outside = lib_common.chamfer_tool(20.0, 1.0, 45.0)
+    if not outside.isValid() or outside.Volume <= 0:
+        raise AssertionError("external chamfer tool is degenerate")
+    inside = lib_common.chamfer_tool(20.0, 1.0, 45.0, internal=True)
+    if not inside.isValid() or inside.Volume <= 0:
+        raise AssertionError("internal chamfer tool is degenerate")
+    # A chamfer must never be able to eat the whole diameter.
+    expect_raises(ValueError, lib_common.chamfer_tool, 2.0, 5.0, 45.0)
+
+
+def test_involute_flank():
+    """
+    Check the curve really is an involute, not just a plausible arc.
+
+    Defining property: the distance from a point on the involute to its
+    point of tangency on the base circle equals the arc the string has
+    unwound, rb * t.
+    """
+    base_radius = 22.55
+    points = lib_common.involute_flank_points(base_radius, base_radius, 26.0, 12)
+
+    for point in points:
+        radius = math.hypot(point.x, point.y)
+        t = math.sqrt(max((radius / base_radius) ** 2 - 1.0, 0.0))
+        tangency = FreeCAD.Vector(base_radius * math.cos(t),
+                                  base_radius * math.sin(t), 0)
+        unwound = math.hypot(point.x - tangency.x, point.y - tangency.y)
+        close(unwound, base_radius * t, tolerance=1e-6, what='unwound length')
+
+    # Sampling is uniform in radius, so the ends must land exactly.
+    close(math.hypot(points[0].x, points[0].y), base_radius,
+          tolerance=1e-6, what='flank start radius')
+    close(math.hypot(points[-1].x, points[-1].y), 26.0,
+          tolerance=1e-6, what='flank end radius')
+
+    edge = lib_common.involute_flank_edge(base_radius, base_radius, 26.0)
+    if not edge.isValid():
+        raise AssertionError("flank edge is not valid")
+
+    # No involute exists inside the base circle.
+    expect_raises(ValueError, lib_common.involute_flank_points,
+                  22.55, 20.0, 22.0)
+
+
+def test_socket_screw_recess_is_fully_cut():
+    """
+    The DIN 912 hex socket must actually be a hole all the way down.
+
+    It was not. create_socket_head_screw used to sew the fused body
+    mid-build, which turned it into a Shell, and cutting a shell with the
+    hex prism removed only HALF the recess - leaving an Allen key socket
+    with a solid plug in the bottom of it. Nothing caught this: the shape
+    stayed valid and still reported a plausible volume.
+
+    Checked against the closed-form volume rather than a recorded number,
+    so this says what the screw should weigh rather than what it happened
+    to weigh the day the test was written.
+    """
+    import lib_fasteners
+    screw = lib_fasteners.create_socket_head_screw('M8', 30.0)
+
+    head = math.pi * 6.5 ** 2 * 8.0          # 13.0 dia x 8.0 high
+    shaft = math.pi * 4.0 ** 2 * (30.0 + 1.0)  # 8.0 dia, EPS overlap
+    overlap = math.pi * 4.0 ** 2 * 1.0         # union counts it once
+    recess = (math.sqrt(3) / 2.0) * 6.0 ** 2 * 6.0   # 6.0 AF, 6.0 deep
+
+    close(screw.Volume, head + shaft - overlap - recess, tolerance=0.5,
+          what='M8x30 socket screw volume')
+
+
+def test_finish_returns_a_solid():
+    """
+    finish() must hand back a Solid, not the Shell sewShape() leaves.
+
+    A closed shell reports a plausible Volume, so this is invisible until
+    something downstream tries to cut or intersect the part and silently
+    gets an empty compound back. Guarding it here because the symptom
+    always shows up somewhere else.
+    """
+    import lib_gears
+    shape = lib_gears.create_involute_spur_gear(2.0, 24, 10.0, 6.0)
+    if shape.ShapeType != 'Solid':
+        raise AssertionError(f"expected a Solid, got a {shape.ShapeType}")
+    if not shape.Solids:
+        raise AssertionError("shape reports no solids")
+
+    # The property that actually matters: booleans still work on it.
+    probe = Part.makeCylinder(5.0, 50.0, FreeCAD.Vector(0, 0, -10))
+    if not shape.common(probe).Solids:
+        raise AssertionError("intersecting the finished part gives no solid")
+
+
+def test_involute_gear_across_tooth_counts():
+    """
+    Sweep the tooth count across the transition that breaks naive gear
+    code. Below about 41 teeth the base circle sits OUTSIDE the root
+    circle and the root is all fillet; above it the base circle sinks
+    inside and a flat root appears. Both sides, and the changeover, have
+    to build.
+    """
+    import lib_gears
+    cases = [(8, 0.5), (12, 0.3), (17, 0.0), (24, 0.0),
+             (41, 0.0), (42, 0.0), (60, 0.0), (127, 0.0)]
+    for teeth, shift in cases:
+        shape = lib_gears.create_involute_spur_gear(
+            2.0, teeth, 10.0, 6.0, profile_shift=shift)
+        if not shape.isValid():
+            raise AssertionError(f"z={teeth} x={shift}: invalid shape")
+        if shape.Volume <= 0:
+            raise AssertionError(f"z={teeth} x={shift}: no volume")
+
+
+def test_involute_gear_dimensions():
+    """
+    The gear must actually come out the size the standard says, not just
+    be a valid solid. Tip and root diameters are read back off the shape.
+    """
+    import lib_gears
+    module, teeth = 2.0, 24
+    geometry = standards.gear_geometry(module, teeth)
+    shape = lib_gears.create_involute_spur_gear(module, teeth, 10.0, 6.0)
+
+    box = shape.BoundBox
+    close(box.XLength / 2.0, geometry['tip_radius'], tolerance=0.02,
+          what='tip radius from bounding box')
+    close(box.ZLength, 10.0, tolerance=1e-6, what='face width')
+
+    # Teeth above the pitch circle roughly fill the gaps below it, so the
+    # gear's volume lands within a couple of percent of a plain disc at
+    # the pitch radius. This is what catches a profile that is valid but
+    # the wrong size - a bounding box alone would not.
+    disc = math.pi * geometry['pitch_radius'] ** 2 * 10.0
+    bore = math.pi * 3.0 ** 2 * 10.0
+    ratio = shape.Volume / (disc - bore)
+    if not 0.96 < ratio < 1.04:
+        raise AssertionError(
+            f"gear volume is {ratio:.3f} of the equivalent pitch-circle "
+            f"disc, expected about 1.0"
+        )
+
+
+def test_involute_gear_tooth_count():
+    """
+    Count the teeth on the finished solid rather than trusting the loop.
+    A gear whose profile is built one angular pitch at a time can close
+    into a valid shape while having laid down the wrong number of them.
+    """
+    import lib_gears
+    for teeth in (17, 24, 60):
+        shape = lib_gears.create_involute_spur_gear(2.0, teeth, 5.0, 6.0)
+        geometry = standards.gear_geometry(2.0, teeth)
+
+        # Slice at the pitch circle: one solid lump of material per tooth.
+        section = shape.common(
+            Part.makeCylinder(geometry['pitch_radius'], 5.0).cut(
+                Part.makeCylinder(geometry['pitch_radius'] - 0.05, 5.0)))
+        found = len(section.Solids)
+        if found != teeth:
+            raise AssertionError(f"expected {teeth} teeth, found {found}")
+
+
+def test_involute_gear_rejects_bad_geometry():
+    import lib_gears
+    # Bore through the tooth roots.
+    expect_raises(ValueError, lib_gears.create_involute_spur_gear,
+                  2.0, 24, 10.0, 45.0)
+    # Hub smaller than the bore it surrounds.
+    expect_raises(ValueError, lib_gears.create_involute_spur_gear,
+                  2.0, 24, 10.0, 10.0, hub_diameter=8.0)
+    expect_raises(ValueError, lib_gears.create_involute_spur_gear,
+                  2.0, 24, 0.0, 10.0)
+
+
+def test_gear_derive_hook_catches_it_first():
+    """
+    Every geometry error the user can cause must be reachable from
+    validate(), which runs the derive hook but never FreeCAD. If a check
+    exists only in the factory, LabVIEW shows a traceback after launching
+    the worker instead of a sentence before it.
+    """
+    import labview_api
+    bad = {
+        'bore through the roots': '2.0\n24\n10.0\n45.0\n0\n0\n20.0\n0.0\n0',
+        'hub over the teeth':     '2.0\n24\n10.0\n10.0\n60.0\n8.0\n20.0\n0.0\n0',
+        'hub inside the bore':    '2.0\n24\n10.0\n10.0\n8.0\n8.0\n20.0\n0.0\n0',
+        'pointed tooth':          '2.0\n8\n10.0\n6.0\n0\n0\n20.0\n1.0\n0',
+    }
+    for description, values in bad.items():
+        if not labview_api.validate('spur_gear', values):
+            raise AssertionError(f"validate() accepted {description}")
+
+    good = '2.0\n24\n10.0\n10.0\n20.0\n8.0\n20.0\n0.0\n6'
+    problem = labview_api.validate('spur_gear', good)
+    if problem:
+        raise AssertionError(f"validate() rejected a good gear: {problem}")
+
+
+def test_gear_keyway_comes_from_the_standard():
+    """The bore alone should decide the key, per DIN 6885."""
+    derived = standards.derive_spur_gear({
+        'module': 2.0, 'num_teeth': 24, 'face_width': 10.0,
+        'bore_diameter': 25.0, 'hub_diameter': 40.0, 'hub_length': 8.0,
+        'pressure_angle': 20.0, 'profile_shift': 0.0, 'lightening_holes': 0,
+    })
+    close(derived['keyway_width'], 8.0, what='keyway width for a 25 mm bore')
+    close(derived['keyway_depth'], 3.3, what='keyway depth for a 25 mm bore')
+
+    # Too small to key: no keyway rather than an error, so small gears
+    # still build.
+    small = dict(derived, bore_diameter=5.0, hub_diameter=10.0)
+    small = standards.derive_spur_gear({
+        'module': 1.0, 'num_teeth': 24, 'face_width': 5.0,
+        'bore_diameter': 5.0, 'hub_diameter': 10.0, 'hub_length': 4.0,
+        'pressure_angle': 20.0, 'profile_shift': 0.0, 'lightening_holes': 0,
+    })
+    close(small['keyway_width'], 0.0, what='keyway on an unkeyable bore')
+
+
+def test_shaft_keyway_floor_is_at_din_6885_t1():
+    """
+    The keyway floor must sit exactly t1 below the shaft surface.
+
+    This caught a real one. obround_slot_tool adds an EPS overhang at
+    BOTH ends so a slot breaks cleanly out of the far face, which is
+    right for a through slot and wrong for a blind pocket: the keyway
+    came out EPS deeper than asked - 5 mm instead of the 4.0 mm DIN 6885
+    gives for a 25 mm shaft. Nothing failed, the shape stayed valid, it
+    was just a millimetre wrong.
+
+    Probed rather than measured by volume, because a volume close to
+    right is exactly how this hid in the first place.
+    """
+    import lib_shafts
+    shaft = lib_shafts.create_stepped_shaft(
+        [(25.0, 45.0)], keyway={'step': 1, 'length': 30.0,
+                                'width': 8.0, 'depth': 4.0},
+        centre_holes=False)
+
+    surface = 12.5
+    floor = surface - 4.0            # t1 for a 25 mm shaft
+    height = 22.5                    # mid-step, inside the slot
+
+    for radius, should_be_solid in ((floor - 0.1, True), (floor + 0.1, False),
+                                    (surface - 0.1, False)):
+        inside = shaft.isInside(FreeCAD.Vector(radius, 0, height), 1e-7, True)
+        if inside != should_be_solid:
+            raise AssertionError(
+                f"at x={radius:.2f} expected "
+                f"{'material' if should_be_solid else 'slot'}, got the other"
+            )
+
+    # Away from the slot the full diameter must still be there.
+    if not shaft.isInside(FreeCAD.Vector(0, surface - 0.1, height), 1e-7, True):
+        raise AssertionError("the keyway removed material off the slot axis")
+
+
+def test_shaft_dimensions():
+    import lib_shafts
+    steps = [(20.0, 30.0), (25.0, 45.0), (20.0, 30.0)]
+    shaft = lib_shafts.create_stepped_shaft(steps, centre_holes=False,
+                                            end_chamfer=1.0)
+    close(shaft.BoundBox.ZLength, 105.0, tolerance=1e-6, what='overall length')
+
+    # The bounding box of a revolved solid is LOOSE - OCC reports the
+    # control hull of the surface, not the surface - so the outside
+    # diameter is measured from a real section instead.
+    section = shaft.section(Part.makePlane(
+        400, 400, FreeCAD.Vector(-200, -200, 52.5)))
+    largest = max(math.hypot(v.X, v.Y) for v in section.Vertexes)
+    close(largest, 12.5, tolerance=1e-4, what='largest step radius')
+
+
+def test_shaft_retaining_groove_matches_din_471():
+    import lib_shafts
+    plain = lib_shafts.create_stepped_shaft([(20.0, 30.0)], centre_holes=False)
+    grooved = lib_shafts.create_stepped_shaft(
+        [(20.0, 30.0)], centre_holes=False,
+        retaining_groove={'step': 1, 'groove_diameter': 19.0,
+                          'groove_width': 1.35})
+    removed = plain.Volume - grooved.Volume
+    close(removed, math.pi * (10.0 ** 2 - 9.5 ** 2) * 1.35, tolerance=0.01,
+          what='DIN 471 groove volume on a 20 mm shaft')
+
+
+def test_shaft_derive_hook():
+    # Unused trailing steps drop out; the shaft is the ones that are set.
+    derived = standards.derive_stepped_shaft({
+        'step1_diameter': 20.0, 'step1_length': 30.0,
+        'step2_diameter': 25.0, 'step2_length': 45.0,
+        'step3_diameter': 0.0, 'step3_length': 0.0,
+        'step4_diameter': 0.0, 'step4_length': 0.0,
+        'step5_diameter': 0.0, 'step5_length': 0.0,
+        'transition_style': 'fillet', 'transition_size': 1.0,
+        'end_chamfer': 1.0, 'keyway_step': 2, 'keyway_length': 30.0,
+        'circlip_step': 1, 'centre_holes': 'yes',
+    })
+    if derived['steps'] != [(20.0, 30.0), (25.0, 45.0)]:
+        raise AssertionError(f"steps came out as {derived['steps']}")
+    # A SHAFT keyway takes t1, not the t2 a hub bore takes. For 25 mm
+    # those are 4.0 and 3.3 - easy to swap, and wrong either way round.
+    close(derived['keyway']['depth'], 4.0, what='shaft keyway depth t1')
+    close(derived['keyway']['width'], 8.0, what='shaft keyway width')
+    close(derived['retaining_groove']['groove_diameter'], 19.0,
+          what='DIN 471 groove diameter')
+
+    # A gap in the middle of the steps is a typo, not a design.
+    gapped = {
+        'step1_diameter': 20.0, 'step1_length': 30.0,
+        'step2_diameter': 0.0, 'step2_length': 0.0,
+        'step3_diameter': 25.0, 'step3_length': 45.0,
+        'step4_diameter': 0.0, 'step4_length': 0.0,
+        'step5_diameter': 0.0, 'step5_length': 0.0,
+        'transition_style': 'fillet', 'transition_size': 1.0,
+        'end_chamfer': 1.0, 'keyway_step': 0, 'keyway_length': 0.0,
+        'circlip_step': 0, 'centre_holes': 'no',
+    }
+    expect_raises(ValueError, standards.derive_stepped_shaft, gapped)
+
+    # Features cannot name a step that is not in use.
+    beyond = dict(gapped, step2_diameter=25.0, step2_length=45.0,
+                  step3_diameter=0.0, step3_length=0.0, keyway_step=4)
+    expect_raises(ValueError, standards.derive_stepped_shaft, beyond)
+
+
+def test_shaft_rejects_impossible_features():
+    import lib_shafts
+    # Keyway longer than the step that carries it.
+    expect_raises(ValueError, lib_shafts.create_stepped_shaft,
+                  [(25.0, 20.0)], keyway={'step': 1, 'length': 40.0,
+                                          'width': 8.0, 'depth': 4.0})
+    # Transition relief bigger than the step it has to fit inside.
+    expect_raises(ValueError, lib_shafts.create_stepped_shaft,
+                  [(20.0, 30.0), (25.0, 1.0)], transition_size=2.0)
+    # Chamfer that would consume the shaft.
+    expect_raises(ValueError, lib_shafts.create_stepped_shaft,
+                  [(4.0, 30.0)], end_chamfer=3.0)
+    expect_raises(ValueError, lib_shafts.create_stepped_shaft, [])
+
+
+def test_shaft_transition_styles_both_build():
+    import lib_shafts
+    steps = [(20.0, 30.0), (25.0, 45.0), (16.0, 25.0)]
+    volumes = {}
+    for style in ('fillet', 'chamfer'):
+        shape = lib_shafts.create_stepped_shaft(
+            steps, transition_style=style, transition_size=1.5,
+            centre_holes=False)
+        if shape.ShapeType != 'Solid':
+            raise AssertionError(f"{style}: got a {shape.ShapeType}")
+        volumes[style] = shape.Volume
+
+    # The CHAMFER is the heavier of the two, which is the opposite of
+    # what it sounds like. Both relieve an internal corner, so both add
+    # material next to a sharp one - but the fillet arc is tangent to
+    # the shoulder face and to the cylinder, so it hugs the corner,
+    # while the straight chamfer chord cuts across it and leaves the
+    # circular segment between chord and arc behind.
+    #
+    # Asserted as a quantity rather than an inequality, because the exact
+    # difference is what proves the arcs are genuinely tangent: one 90
+    # degree segment per transition, swept round by Pappus.
+    relief = 1.5
+    segment = (math.pi * relief ** 2 / 4.0) - 0.5 * relief ** 2
+    half = math.pi / 4
+    offset = ((4 * relief * math.sin(half) ** 3)
+              / (3 * (2 * half - math.sin(2 * half))) * math.cos(half))
+
+    predicted = sum(
+        2 * math.pi * (centre - offset) * segment
+        # Fillet centres: 10.0 + relief stepping up, 8.0 + relief down.
+        for centre in (10.0 + relief, 8.0 + relief)
+    )
+    close(volumes['chamfer'] - volumes['fillet'], predicted, tolerance=0.05,
+          what='chamfer minus fillet')
+
+
+def test_pulley_groove_solves_back_to_its_inputs():
+    """
+    The curvilinear arc radius is solved, not tabulated, so check it
+    round-trips: the arc must bottom out at exactly the tabulated depth
+    and break out of the outside diameter exactly the tabulated width
+    apart. No FreeCAD needed - this is the arithmetic on its own.
+    """
+    for profile in ('GT2', 'HTD3M', 'HTD5M', 'HTD8M'):
+        for teeth in (12, 20, 40):
+            groove = standards.pulley_groove(profile, teeth)
+            centre = groove['arc_centre']
+            radius = groove['arc_radius']
+
+            # Deepest point, on the tooth centreline.
+            close(centre - radius, groove['root_radius'], tolerance=1e-9,
+                  what=f'{profile} z={teeth} groove depth')
+
+            # Breakout point must sit on the outside circle AND the arc.
+            point_x, point_y = groove['breakout_x'], groove['half_width']
+            close(math.hypot(point_x, point_y), groove['outside_radius'],
+                  tolerance=1e-9, what=f'{profile} z={teeth} breakout on OD')
+            close(math.hypot(point_x - centre, point_y), radius,
+                  tolerance=1e-9, what=f'{profile} z={teeth} breakout on arc')
+
+
+def test_pulley_pld_is_applied_to_the_solid():
+    """
+    The one that matters. A timing belt's pitch line runs above the root
+    of its teeth, so it sits OUTSIDE the pulley and the outside diameter
+    comes out SMALLER than the pitch diameter. Measured off the finished
+    solid, not off the table, because the table being right is no use if
+    the geometry is cut to the pitch diameter anyway.
+    """
+    import lib_gears
+    profile, teeth = 'HTD5M', 20
+    belt = standards.timing_belt(profile)
+    pulley = lib_gears.create_timing_pulley(
+        profile, teeth, 10.0, 5.0, flange_style='none')
+
+    section = pulley.section(Part.makePlane(
+        400, 400, FreeCAD.Vector(-200, -200, 5.0)))
+    measured = max(math.hypot(v.X, v.Y) for v in section.Vertexes) * 2.0
+
+    pitch_diameter = belt['pitch'] * teeth / math.pi
+    close(measured, pitch_diameter - 2 * belt['pld'], tolerance=1e-4,
+          what='outside diameter with PLD applied')
+
+    if measured >= pitch_diameter:
+        raise AssertionError(
+            f"outside diameter {measured:.3f} is not inside the pitch "
+            f"diameter {pitch_diameter:.3f} - PLD went the wrong way"
+        )
+
+
+def test_pulley_tooth_count_and_depth():
+    import lib_gears
+    for profile, teeth in (('HTD5M', 20), ('T5', 16), ('GT2', 30)):
+        groove = standards.pulley_groove(profile, teeth)
+        pulley = lib_gears.create_timing_pulley(
+            profile, teeth, 8.0, 4.0, flange_style='none')
+
+        # A thin ring just inside the outside diameter only meets
+        # material at the lands, so it falls into one lump per tooth.
+        outer = groove['outside_radius']
+        ring = (Part.makeCylinder(outer - 0.01, 8.0)
+                .cut(Part.makeCylinder(outer - 0.05, 8.0)))
+        found = len(pulley.common(ring).Solids)
+        if found != teeth:
+            raise AssertionError(
+                f"{profile} z={teeth}: found {found} lands, expected {teeth}")
+
+        # And the groove has to actually be as deep as the table says.
+        deepest = FreeCAD.Vector(groove['root_radius'] - 0.05, 0, 4.0)
+        just_inside = FreeCAD.Vector(groove['root_radius'] + 0.05, 0, 4.0)
+        if not pulley.isInside(deepest, 1e-7, True):
+            raise AssertionError(f"{profile}: groove cuts past its root radius")
+        if pulley.isInside(just_inside, 1e-7, True):
+            raise AssertionError(f"{profile}: groove is shallower than its depth")
+
+
+def test_pulley_flange_styles():
+    import lib_gears
+    heights = {}
+    for style in ('none', 'one', 'both'):
+        pulley = lib_gears.create_timing_pulley(
+            'HTD5M', 20, 10.0, 5.0, flange_style=style,
+            flange_diameter=42.0, flange_thickness=1.5)
+        if pulley.ShapeType != 'Solid':
+            raise AssertionError(f"{style}: got a {pulley.ShapeType}")
+        heights[style] = pulley.BoundBox.ZLength
+
+    close(heights['none'], 10.0, tolerance=1e-6, what='unflanged width')
+    close(heights['one'], 11.5, tolerance=1e-6, what='one flange')
+    close(heights['both'], 13.0, tolerance=1e-6, what='two flanges')
+
+
+def test_pulley_rejects_bad_geometry():
+    import lib_gears
+    # Below the minimum tooth count a pulley stops being a pulley.
+    expect_raises(ValueError, standards.pulley_groove, 'HTD5M', 5)
+    # Bore through the groove roots.
+    expect_raises(ValueError, lib_gears.create_timing_pulley,
+                  'HTD5M', 20, 10.0, 30.0)
+    expect_raises(ValueError, lib_gears.create_timing_pulley,
+                  'HTD5M', 20, 10.0, 5.0, flange_style='sideways')
+    expect_raises(ValueError, standards.timing_belt, 'HTD4M')
+
+
+def test_pulley_land_guard():
+    """
+    Grooves must not eat the land between them.
+
+    None of the shipped profiles can trigger this - even at the minimum
+    of 6 teeth they all leave 29% or more - so the guard is defensive,
+    against a profile added later or a groove_width edited upward. That
+    is exactly why it is worth testing: dead-looking code that has never
+    fired is where a future mistake will land.
+
+    Tested by injecting a deliberately over-wide profile rather than
+    pretending one of the real ones is degenerate.
+    """
+    original = dict(standards.TIMING_BELTS)
+    try:
+        standards.TIMING_BELTS['TEST_WIDE'] = {
+            'pitch': 5.0, 'pld': 0.5, 'groove_depth': 1.0,
+            'form': 'curvilinear', 'groove_width': 4.9,   # 98% of the pitch
+        }
+        expect_raises(ValueError, standards.pulley_groove, 'TEST_WIDE', 20)
+    finally:
+        standards.TIMING_BELTS.clear()
+        standards.TIMING_BELTS.update(original)
+
+
+def test_pulley_derive_hook_catches_it_first():
+    import labview_api
+    bad = {
+        'too few teeth for the profile': 'HTD8M\n6\n15.0\n8.0\n22.0\n10.0\nboth',
+        'bore through the roots':        'HTD5M\n20\n15.0\n30.0\n0\n0\nboth',
+        'hub inside the bore':           'HTD5M\n20\n15.0\n8.0\n6.0\n10.0\nboth',
+        'unknown profile':               'HTD4M\n20\n15.0\n8.0\n22.0\n10.0\nboth',
+    }
+    for description, values in bad.items():
+        if not labview_api.validate('timing_pulley', values):
+            raise AssertionError(f"validate() accepted {description}")
+
+    if labview_api.validate('timing_pulley', 'HTD5M\n20\n15.0\n8.0\n22.0\n10.0\nboth'):
+        raise AssertionError("validate() rejected a good pulley")
+
+
+def test_sprocket_arcs_are_tangent():
+    """
+    The ISO 606 tooth space is three arcs and it lives or dies on them
+    meeting tangentially. Checked as arithmetic - no FreeCAD - because a
+    kink between two arcs still produces a closed wire and a valid solid.
+
+    Two circles are tangent when their centres and the point they share
+    are collinear, so that is what gets asserted rather than merely that
+    the point sits on both.
+    """
+    for chain in standards.CHAIN_SIZES:
+        for teeth in (7, 11, 19, 38):
+            try:
+                g = standards.sprocket_geometry(chain, teeth)
+            except ValueError:
+                continue          # outside this chain's valid range
+
+            seat = (g['pitch_radius'], 0.0)
+            handover = g['handover']
+            working = g['working_centre']
+
+            # Handover sits on the seating circle...
+            close(math.dist(handover, seat), g['seating_radius'],
+                  tolerance=1e-9, what=f'{chain} z={teeth} handover on seat')
+            # ...and on the working circle...
+            close(math.dist(handover, working), g['working_radius'],
+                  tolerance=1e-9, what=f'{chain} z={teeth} handover on flank')
+            # ...and the three are collinear, which is the tangency.
+            cross = ((handover[0] - seat[0]) * (working[1] - seat[1])
+                     - (handover[1] - seat[1]) * (working[0] - seat[0]))
+            close(cross, 0.0, tolerance=1e-7,
+                  what=f'{chain} z={teeth} seat/flank tangency')
+
+            # Tip sits on the working circle and on the outside circle.
+            close(math.dist(g['tip'], working), g['working_radius'],
+                  tolerance=1e-7, what=f'{chain} z={teeth} tip on flank')
+            close(math.hypot(*g['tip']), g['outside_radius'],
+                  tolerance=1e-7, what=f'{chain} z={teeth} tip on OD')
+
+
+def test_sprocket_dimensions_follow_iso_606():
+    for chain in ('06B', '08B', '12B', '40'):
+        for teeth in (11, 19, 38):
+            g = standards.sprocket_geometry(chain, teeth)
+            data = standards.roller_chain(chain)
+            pitch = data['pitch']
+
+            close(g['pitch_diameter'], pitch / math.sin(math.pi / teeth),
+                  tolerance=1e-9, what=f'{chain} z={teeth} pitch diameter')
+            close(2 * g['outside_radius'],
+                  pitch * (0.6 + 1.0 / math.tan(math.pi / teeth)),
+                  tolerance=1e-9, what=f'{chain} z={teeth} outside diameter')
+            close(g['root_radius'], g['pitch_radius'] - g['seating_radius'],
+                  tolerance=1e-9, what=f'{chain} z={teeth} root radius')
+
+            # The tip must stop SHORT of the top of the roller, or the
+            # chain could never roll off the sprocket.
+            roller_top = g['pitch_radius'] + data['roller_diameter'] / 2.0
+            if g['outside_radius'] >= roller_top:
+                raise AssertionError(
+                    f"{chain} z={teeth}: tooth tip reaches over the roller"
+                )
+
+
+def test_sprocket_flank_radius_barely_moves_with_tooth_count():
+    """
+    Guards the formula that was wrong first time round.
+
+    The ANSI B29.1 flank radius is about 0.8 x the roller diameter and
+    nearly independent of tooth count. An earlier version used one that
+    grew as z^2, which flattened the flank until the tip landed past the
+    tooth centreline and the profile self-intersected above ~38 teeth -
+    well inside normal use. If this ratio ever drifts, that is back.
+    """
+    for chain in ('08B', '12B'):
+        roller = standards.roller_chain(chain)['roller_diameter']
+        ratios = [standards.sprocket_geometry(chain, z)['working_radius'] / roller
+                  for z in (7, 19, 76, 200)]
+        for ratio in ratios:
+            if not 0.75 < ratio < 0.95:
+                raise AssertionError(
+                    f"{chain}: flank radius is {ratio:.3f} x the roller, "
+                    f"expected about 0.8"
+                )
+        if max(ratios) - min(ratios) > 0.1:
+            raise AssertionError(
+                f"{chain}: flank radius varies too much with tooth count "
+                f"({min(ratios):.3f} to {max(ratios):.3f})"
+            )
+
+
+def test_sprocket_duplex_spacing():
+    """The two tooth plates must sit exactly a transverse pitch apart."""
+    import lib_sprockets
+    chain, teeth = '08B', 19
+    data = standards.roller_chain(chain)
+    simplex = lib_sprockets.create_sprocket(chain, teeth, strands=1,
+                                            bore_diameter=12.0)
+    duplex = lib_sprockets.create_sprocket(chain, teeth, strands=2,
+                                           bore_diameter=12.0)
+
+    close(simplex.BoundBox.ZLength, data['tooth_width'], tolerance=1e-6,
+          what='simplex width')
+    close(duplex.BoundBox.ZLength,
+          data['transverse_pitch'] + data['tooth_width'], tolerance=1e-6,
+          what='duplex overall width')
+    if duplex.ShapeType != 'Solid':
+        raise AssertionError(f"duplex came out as a {duplex.ShapeType}")
+
+
+def test_sprocket_rejects_bad_geometry():
+    import lib_sprockets
+    expect_raises(ValueError, standards.sprocket_geometry, '08B', 6)
+    expect_raises(ValueError, standards.roller_chain, '07B')
+    # ANSI 35 has an unusually small roller for its pitch, so the ANSI
+    # maximum profile runs out on it. It must say so, not build junk.
+    expect_raises(ValueError, standards.sprocket_geometry, '35', 76)
+    expect_raises(ValueError, lib_sprockets.create_sprocket,
+                  '08B', 19, strands=3, bore_diameter=12.0)
+    expect_raises(ValueError, lib_sprockets.create_sprocket,
+                  '08B', 19, bore_diameter=90.0)
+
+
+def test_sprocket_derive_hook_catches_it_first():
+    import labview_api
+    bad = {
+        'bore through the roots': '08B\n19\n1\n90.0\n0\n0',
+        'hub over the teeth':     '08B\n19\n1\n20.0\n90.0\n15.0',
+        'hub inside the bore':    '08B\n19\n1\n20.0\n12.0\n15.0',
+        'unknown chain':          '07B\n19\n1\n20.0\n40.0\n15.0',
+        'ANSI 35 beyond range':   '35\n120\n1\n20.0\n40.0\n15.0',
+    }
+    for description, values in bad.items():
+        if not labview_api.validate('sprocket', values):
+            raise AssertionError(f"validate() accepted {description}")
+
+    if labview_api.validate('sprocket', '08B\n19\n1\n20.0\n40.0\n15.0'):
+        raise AssertionError("validate() rejected a good sprocket")
+
+
+def test_every_part_builds():
+    """
+    The real regression net: build every catalog entry at its defaults
+    through the same path the worker uses, and insist the result is a
+    valid shape with volume.
+    """
+    for part_id, spec in sorted(parts_catalog.CATALOG.items()):
+        raw = [str(p['default']) for p in spec['params']]
+        args, kwargs, _ = parts_catalog.resolve_args(spec, raw)
+        factory = parts_catalog.load_factory(spec)
+        shape = factory(*args, **kwargs)
+
+        if shape is None:
+            raise AssertionError(f"{part_id}: factory returned None")
+        if not shape.isValid():
+            raise AssertionError(f"{part_id}: produced an invalid shape")
+        if shape.Volume <= 0:
+            raise AssertionError(f"{part_id}: has no volume ({shape.Volume})")
+
+        # Every part must be a Solid, not the Shell sewShape() leaves.
+        # A shell reports a Volume and passes isValid(), so nothing above
+        # catches it - but booleans against it return empty, and STEP
+        # consumers doing CAM or FEA reject it.
+        if shape.ShapeType != 'Solid':
+            raise AssertionError(
+                f"{part_id}: exported as a {shape.ShapeType}, not a Solid"
+            )
+        probe = Part.makeBox(1e4, 1e4, 1e4, FreeCAD.Vector(-5e3, -5e3, -5e3))
+        if not shape.common(probe).Solids:
+            raise AssertionError(
+                f"{part_id}: intersecting it produces no solid"
+            )
+
+
+# --------------------------------------------------------------------------
+
+CATALOG_TESTS = [
+    test_metric_threads,
+    test_parallel_keys,
+    test_retaining_rings,
+    test_roller_chain,
+    test_timing_belt_pld,
+    test_gear_geometry,
+    test_catalog_integrity,
+    test_defaults_resolve,
+    test_resolve_without_derive_is_unchanged,
+    test_resolve_rejects_bad_input,
+    test_derive_hook_contract,
+    test_mesh_settings,
+    test_labview_api_is_freecad_free,
+    test_gear_derive_hook_catches_it_first,
+    test_gear_keyway_comes_from_the_standard,
+    test_shaft_derive_hook,
+    test_pulley_groove_solves_back_to_its_inputs,
+    test_pulley_land_guard,
+    test_pulley_derive_hook_catches_it_first,
+    test_sprocket_arcs_are_tangent,
+    test_sprocket_dimensions_follow_iso_606,
+    test_sprocket_flank_radius_barely_moves_with_tooth_count,
+    test_sprocket_derive_hook_catches_it_first,
+]
+
+GEOMETRY_TESTS = [
+    test_vector_helpers_do_not_mutate,
+    test_hex_prism,
+    test_bolt_circle,
+    test_obround_slot,
+    test_keyway_from_standard,
+    test_chamfer_tool,
+    test_involute_flank,
+    test_socket_screw_recess_is_fully_cut,
+    test_finish_returns_a_solid,
+    test_involute_gear_across_tooth_counts,
+    test_involute_gear_dimensions,
+    test_involute_gear_tooth_count,
+    test_involute_gear_rejects_bad_geometry,
+    test_shaft_keyway_floor_is_at_din_6885_t1,
+    test_shaft_dimensions,
+    test_shaft_retaining_groove_matches_din_471,
+    test_shaft_rejects_impossible_features,
+    test_shaft_transition_styles_both_build,
+    test_pulley_pld_is_applied_to_the_solid,
+    test_pulley_tooth_count_and_depth,
+    test_pulley_flange_styles,
+    test_pulley_rejects_bad_geometry,
+    test_sprocket_duplex_spacing,
+    test_sprocket_rejects_bad_geometry,
+    test_every_part_builds,
+]
+
+
+def main():
+    for test in CATALOG_TESTS:
+        check(test.__name__, test)
+
+    if HAVE_FREECAD:
+        for test in GEOMETRY_TESTS:
+            check(test.__name__, test)
+    else:
+        SKIPPED.extend(test.__name__ for test in GEOMETRY_TESTS)
+
+    for name in PASSED:
+        print(f"  ok    {name}")
+    for name in SKIPPED:
+        print(f"  skip  {name} (no FreeCAD in this interpreter)")
+    for name, summary, detail in FAILED:
+        print(f"  FAIL  {name}: {summary}")
+
+    if FAILED:
+        print(f"\n{len(FAILED)} failed, {len(PASSED)} passed, {len(SKIPPED)} skipped\n")
+        for name, _, detail in FAILED:
+            print(f"--- {name} ---")
+            print(detail)
+        return 1
+
+    print(f"\n{len(PASSED)} passed, {len(SKIPPED)} skipped")
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

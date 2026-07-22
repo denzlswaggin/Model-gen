@@ -22,6 +22,14 @@ This project is a Model-Driven Engineering application. It uses \*\*LabVIEW\*\* 
 
 &#x20;   \*   `lib\_flanges.py`: Flanges and housings.
 
+&#x20;   \*   `lib\_shafts.py`: Stepped transmission shafts.
+
+&#x20;   \*   `lib\_sprockets.py`: Roller chain sprockets.
+
+&#x20;   \*   `lib\_common.py`: Shared geometry - hex prisms, bolt circles, obround slots, keyways, chamfers, involute flanks, and `finish()`.
+
+&#x20;   \*   `standards.py`: Dimension tables (DIN 6885, DIN 471, ISO 606, ISO 4014, timing belts, ISO 53 gear geometry) and the catalog's derive hooks. \*\*Must never import FreeCAD\*\* - it also runs inside LabVIEW's own Python session.
+
 \*   \*\*`lib\_techdraw.py`:\*\* Handles the 2D blueprint generation using FreeCAD's TechDraw module.
 
 \*   \*\*`core\_tools.py`:\*\* Contains shared utilities (e.g., STL/STEP export functions, `EPS` constant).
@@ -58,7 +66,9 @@ When writing or modifying FreeCAD Python code for this project, you MUST adhere 
 
 \*   Use standard mathematical logic (trigonometry, vectors) to build profiles in the `Part` module, then use `.revolve()` or `.extrude()`. Avoid overusing the `Sketcher` module via Python as it is brittle.
 
-\*   Always end boolean parts with `part.sewShape()` and `part.removeSplitter()` to ensure a clean geometry for STEP export.
+\*   Always end a part with `return lib\_common.finish(shape)`. It sews, removes splitters, fixes small gaps AND promotes the closed shell back to a `Solid`.
+
+\*   \*\*Never call `sewShape()` mid-build.\*\* It converts the solid into a `Shell`, and a boolean against a shell silently returns a shell - the cut only partly happens. This shipped a DIN 912 socket head cap screw whose hex recess was half filled in: the shape stayed valid and its volume stayed plausible, so nothing caught it. Sew exactly once, at the end, via `finish()`.
 
 
 

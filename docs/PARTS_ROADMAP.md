@@ -1,8 +1,13 @@
 # Parts Roadmap — Power Transmission
 
-Planned direction for the part catalog, agreed 2026-07-22. Nothing here is
-built yet; this document exists so the design decisions are settled before
-any geometry gets cut.
+Planned direction for the part catalog, agreed 2026-07-22.
+
+**Progress:** Phase 0 and **all of Phase 1 complete** — involute spur
+gear, stepped shaft, timing belt pulley, roller chain sprocket. The
+catalog is at 14 parts. Next work would come from the Deferred section
+below; the two standouts are routing the remaining parts' drawings
+(still a silent no-op) and completing the power-transmission set with a
+helical gear and a rack, both of which reuse the involute work.
 
 ## Why this direction
 
@@ -144,7 +149,25 @@ Construction:
 pressure angle, profile shift `x`, lightening-hole count.
 *Derived:* keyway width/depth from bore (DIN 6885), root fillet factor.
 
-**Difficulty: high.**
+**Difficulty: high.** — **DONE.** `lib_gears.create_involute_spur_gear`,
+derive hook `standards.derive_spur_gear`. Builds z=8 through z=127.
+
+Two things the implementation settled that the plan had wrong:
+
+- **The root fillet radius is not a free parameter.** The involute leaves
+  the base circle *radially* (its derivative `rb·t·(cos t, sin t)` vanishes
+  at `t=0`), so a fillet tangent to both the flank and the root circle has
+  its radius forced by the tangency condition:
+  `rho = (rb² − rr²) / (2·rr)`. Closed form, no numerics — but not a knob.
+  `root_fillet_factor` therefore only applies above ~41 teeth, where the
+  base circle sinks inside the root circle and the flank start has to be
+  lifted to leave room for a fillet at all.
+- **Below ~41 teeth the fillets from adjacent teeth collide, and that is
+  correct.** A real gear with a deep dedendum relative to its tooth
+  spacing has a *full fillet root* — no flat between the teeth at all.
+  The first implementation raised an error here, which rejected z=17 at
+  x=0: the single most standard gear there is. Now the two fillets are
+  trimmed where they cross the gap centreline and the root arc is dropped.
 
 ### 2. Stepped shaft — supersedes `hridel`
 
@@ -160,8 +183,31 @@ centre holes at both ends.
 and size, keyway step index and length, circlip step index, centre-holes
 flag.
 
-**Difficulty: medium.** Lowest-risk of the four — a reasonable warm-up if
-the gear feels like too much to open on.
+**Difficulty: medium.** — **DONE.** `lib_shafts.create_stepped_shaft`,
+derive hook `standards.derive_stepped_shaft`. Built as one revolved
+profile, so the shoulder fillets and end chamfers are just arcs and lines
+in the wire — they cost nothing and cannot land on the wrong edge the way
+a face-referenced fillet operation can.
+
+Three things worth recording:
+
+- **`obround_slot_tool` cut every blind pocket EPS too deep.** It adds an
+  EPS overhang at *both* ends, which is right for a slot that breaks
+  through and wrong for a keyway: the DIN 6885 t1 of 4.0 mm on a 25 mm
+  shaft came out at 5.0. Nothing failed — the shape stayed valid and the
+  volume stayed plausible. It now takes `through=False`.
+- **A shaft keyway takes t1, a hub keyway takes t2**, and they are
+  different numbers (4.0 vs 3.3 on a 25 mm shaft). `lib_common.keyway_tool`
+  is the hub one; `lib_shafts._keyway_tool` is the shaft one. Easy to
+  swap and wrong either way round.
+- **A chamfered shoulder is *heavier* than a filleted one**, which sounds
+  backwards. Both relieve an internal corner so both add material next to
+  a sharp one, but the fillet arc is tangent to the shoulder face and the
+  cylinder so it hugs the corner, while the chamfer chord cuts across and
+  leaves the circular segment behind. The test asserts the difference as a
+  quantity (one 90° segment per transition, swept by Pappus — predicted
+  77.661, measured 77.660), which is what proves the arcs are genuinely
+  tangent rather than merely plausible.
 
 ### 3. Timing belt pulley
 
@@ -175,7 +221,32 @@ geometrically off even though it looks correct.
 
 Same single-wire outline construction as the gear.
 
-**Difficulty: medium-high.**
+**Difficulty: medium-high.** — **DONE.**
+`lib_gears.create_timing_pulley`, derive hook
+`standards.derive_timing_pulley`. All six profiles, 6 to 200 teeth.
+
+The PLD went in as planned and is asserted against the *finished solid*,
+not the table — a correct table is no use if the geometry gets cut to the
+pitch diameter anyway.
+
+The thing the plan got wrong was tabulating a groove **radius**. Depth,
+width and radius are not independent, and a radius quoted on its own is
+very easy to get wrong: the Phase 0 table had 2.33 mm for HTD5M, which
+leaves a 0.25 mm land between teeth where it should be about 1.8. The
+table now holds depth and width — dimensions that can be sanity-checked
+against the land they leave — and `standards.pulley_groove` **solves** the
+arc radius from them:
+
+```
+r = (R² + Rr² − 2·Rr·A) / (2·(A − Rr))     A = √(R² − (w/2)²)
+```
+
+HTD5M z=20 comes out at 1.578 mm with a 1.770 mm land. Note the radius
+depends slightly on tooth count through R — that is not an artefact, it
+is why belt manufacturers publish groove data per tooth count rather than
+one radius per profile. A test round-trips it: the solved arc must bottom
+out at exactly the tabulated depth and break out of the OD exactly the
+tabulated width apart.
 
 ### 4. Roller chain sprocket
 
@@ -187,7 +258,37 @@ construction — seating curve (≈ `0.505·d1` plus allowance), working curve,
 topping curve. Tooth width ≈ `0.93·b1` for a single strand, chamfered.
 
 **Difficulty: high**, but fully specified by the standard — transcription,
-not invention.
+not invention. — **DONE.** `lib_sprockets.create_sprocket`, derive hook
+`standards.derive_sprocket`. Simplex and duplex, 7 teeth upward.
+
+"Transcription, not invention" was right, and transcribing it from
+memory was the risk. The first version used a working-curve radius of
+`0.008·d1·(z² + 180)`. Growing as z² flattens the flank until the tip
+lands past the tooth centreline, so the profile self-intersected above
+**~38 teeth** — well inside normal use, and 60- to 114-tooth sprockets
+are ordinary. The correct ANSI B29.1 flank radius is
+
+```
+F = d1·(0.8·cos(18 − 56/z) + 1.4·cos(17 − 64/z) − 1.3025) − 0.0015 in
+```
+
+which is about 0.8 × the roller diameter and barely moves with tooth
+count — 7.38 down to 6.82 mm for 08B across the whole range. A test
+pins that ratio to 0.75–0.95 specifically so the z² form cannot come
+back.
+
+**Known boundary:** ANSI **35** is limited to 38 teeth. Its roller is
+small for its pitch (0.53, against 0.60–0.67 for every other tabulated
+chain), the seat is correspondingly shallow, and the ANSI maximum
+profile runs out — the tooth would overhang its own gap. Every other
+chain builds past 240 teeth. The error names the ratio and says to use
+fewer teeth rather than failing obscurely.
+
+Tangency is asserted as arithmetic, not by looking at the solid: two
+circles are tangent when their centres and the shared point are
+collinear, so that cross product is what the test checks. A kink between
+two arcs still closes into a valid wire and a valid solid, so the shape
+being buildable proves nothing here.
 
 ---
 
@@ -202,6 +303,13 @@ not invention.
    slightly off yields a wire that will not close and a `Part.Face` that
    throws. This is what 0.4 is for.
 4. **Preview size.** See 0.5 — land it before the gear.
+   **Caveat found building the shaft:** `deflection` only bites on the
+   sharp/MeshPart path. `Shape.exportStl`'s tolerance argument is
+   effectively ignored — 0.05, 0.2 and 0.5 all produced the same 5.5 MB
+   file from freshly built shapes. So a part that needs its mesh size
+   controlled must be `sharp: True`, regardless of whether its edges are
+   actually sharp. The shaft went 5.9 MB → 245 KB on that basis. Worth
+   revisiting whether `export_model` should just always use MeshPart.
 5. **Drawings.** All four parts deserve dimensioned PDFs and none will get
    one: the TechDraw path is a silent no-op when the worker runs headlessly
    under FreeCAD's bundled `python.exe`, and `freecad_worker.py:38` swallows
@@ -240,7 +348,27 @@ cable-gland holes.
 A ball bearing or a two-half coupling is genuinely several separate solids,
 but `export_model` assumes one sewn shape and `python/CLAUDE.md` mandates
 `sewShape()`. Multi-body parts need a compound path through the exporter.
-This is entangled with the open Shell-vs-Solid question — every part
-currently exports as a `Shell` rather than a `Solid`, which STEP consumers
-doing CAM or FEA would rather not see. Settle both together, before the
-first multi-body part.
+Settle this before the first multi-body part.
+
+**Shell-vs-Solid: RESOLVED.** All eleven parts now return through
+`lib_common.finish()`, which promotes the closed shell back to a `Solid`.
+`test_parts.py` asserts every catalog part is a `Solid` and that
+intersecting it still yields one, so this cannot regress.
+
+This turned out not to be cosmetic. `sewShape()` leaves a shell, OCC still
+reports a plausible `Volume` for it and it still passes `isValid()`, but a
+boolean against a shell returns a shell — the operation only partly
+happens. Two things fell out of fixing it:
+
+- The gear tooth-count test, which slices the part at the pitch circle,
+  was getting zero solids back. That is what exposed the whole issue.
+- **`create_socket_head_screw` was building a defective screw.** It sewed
+  the fused body mid-function, so the hex recess cut against a shell and
+  removed *exactly half* the socket, leaving a DIN 912 cap screw with a
+  solid plug in the bottom of its Allen recess. Volume went 2476.29 →
+  2382.76 mm³ on an M8×30, and the new figure matches the closed-form
+  value to two decimals. Nothing had caught it because the shape stayed
+  valid and the volume stayed plausible.
+
+The rule is now in `python/CLAUDE.md`: sew exactly once, at the end, via
+`finish()` — never mid-build.

@@ -66,6 +66,17 @@ METRIC_SIZES = ['M4', 'M5', 'M6', 'M8', 'M10']
 #                 parameter values, printed on the drawing
 #   extra_args  - fixed trailing positional args appended after the user's
 #                 parameters (some older lib functions take an unused p4)
+#   derive      - optional "module:function" that expands the handful of
+#                 parameters the UI collects into the full argument set the
+#                 geometry function takes. See resolve_args below. Lets a
+#                 part offer a designation ('08B', 'HTD5M') plus a few
+#                 dimensions instead of 25 raw numbers.
+#                 MUST live in a FreeCAD-free module (standards.py): the
+#                 hook also runs inside labview_api.validate, which loads
+#                 in LabVIEW's own Python session where FreeCAD is absent.
+#   deflection  - optional (linear, angular) mesh fineness override for the
+#                 STL. Omitted means core_tools picks the default. Coarsen
+#                 it on high tooth counts or the LabVIEW 3D preview crawls.
 #   params      - ordered list; index i here IS index i of the LabVIEW
 #                 "Measurements" array, which is what kills the guesswork
 CATALOG = {
@@ -139,6 +150,44 @@ CATALOG = {
             _f('shaft_height', 'Shaft height', 60.0),
         ],
     },
+    'stepped_shaft': {
+        'label': 'Stepped Transmission Shaft',
+        'category': 'Shafts & Flanges',
+        'factory': 'lib_shafts:create_stepped_shaft',
+        'derive': 'standards:derive_stepped_shaft',
+        # sharp=True is not about crisp edges here, it is the only path
+        # with working mesh control: exportStl ignores its tolerance and
+        # turns this shaft into a 5.5 MB STL. See core_tools.
+        'sharp': True,
+        'deflection': (0.05, 0.3),
+        'drawing': False,
+        'params': [
+            # Steps run from the z=0 end upward. A diameter of 0 ends the
+            # shaft, which is how a flat array carries a variable number
+            # of steps. The defaults are a typical small gearbox shaft:
+            # bearing seat, gear seat, bearing seat.
+            _f('step1_diameter', 'Step 1 diameter', 20.0, minimum=0.0),
+            _f('step1_length', 'Step 1 length', 30.0, minimum=0.0),
+            _f('step2_diameter', 'Step 2 diameter', 25.0, minimum=0.0),
+            _f('step2_length', 'Step 2 length', 45.0, minimum=0.0),
+            _f('step3_diameter', 'Step 3 diameter', 20.0, minimum=0.0),
+            _f('step3_length', 'Step 3 length', 30.0, minimum=0.0),
+            _f('step4_diameter', 'Step 4 diameter (0 = unused)', 0.0, minimum=0.0),
+            _f('step4_length', 'Step 4 length', 0.0, minimum=0.0),
+            _f('step5_diameter', 'Step 5 diameter (0 = unused)', 0.0, minimum=0.0),
+            _f('step5_length', 'Step 5 length', 0.0, minimum=0.0),
+            _e('transition_style', 'Shoulder relief', 'fillet',
+               ['fillet', 'chamfer']),
+            _f('transition_size', 'Shoulder relief size', 1.0),
+            _f('end_chamfer', 'End chamfer', 1.0),
+            _i('keyway_step', 'Keyway on step (0 = none)', 2,
+               minimum=0, maximum=5),
+            _f('keyway_length', 'Keyway length', 30.0, minimum=0.0),
+            _i('circlip_step', 'Retaining ring groove on step (0 = none)', 1,
+               minimum=0, maximum=5),
+            _e('centre_holes', 'DIN 332 centre holes', 'yes', ['yes', 'no']),
+        ],
+    },
     'flange': {
         'label': 'Circular Flange',
         'category': 'Shafts & Flanges',
@@ -200,16 +249,70 @@ CATALOG = {
         ],
     },
     'spur_gear': {
-        'label': 'Spur Gear',
+        'label': 'Involute Spur Gear (ISO 53)',
         'category': 'Gears & Pulleys',
-        'factory': 'lib_gears:create_spur_gear',
+        'factory': 'lib_gears:create_involute_spur_gear',
+        'derive': 'standards:derive_spur_gear',
         'sharp': True,
         'drawing': False,
+        # Involute flanks are curved, so the sharp default meshes them very
+        # finely - a high tooth count runs to megabytes and the LabVIEW 3D
+        # preview crawls. This keeps a 100-tooth gear readable and small.
+        'deflection': (0.02, 0.15),
         'params': [
             _f('module', 'Module (tooth size)', 2.0),
-            _i('num_teeth', 'Number of teeth', 24, minimum=3, maximum=500),
-            _f('thickness', 'Thickness', 10.0),
-            _f('bore_diameter', 'Bore diameter', 10.0, minimum=0.0),
+            _i('num_teeth', 'Number of teeth', 24, minimum=6, maximum=200),
+            _f('face_width', 'Face width', 10.0),
+            _f('bore_diameter', 'Bore diameter', 10.0),
+            _f('hub_diameter', 'Hub diameter (0 = none)', 20.0, minimum=0.0),
+            _f('hub_length', 'Hub protrusion', 8.0, minimum=0.0),
+            _f('pressure_angle', 'Pressure angle', 20.0, unit='deg',
+               minimum=10.0, maximum=30.0),
+            _f('profile_shift', 'Profile shift x (modules)', 0.0,
+               unit='', minimum=-1.0, maximum=1.0),
+            _i('lightening_holes', 'Lightening holes (0 = none)', 0,
+               minimum=0, maximum=24),
+        ],
+    },
+    'timing_pulley': {
+        'label': 'Timing Belt Pulley (HTD / GT / T)',
+        'category': 'Gears & Pulleys',
+        'factory': 'lib_gears:create_timing_pulley',
+        'derive': 'standards:derive_timing_pulley',
+        # sharp=True for the mesh control, not the edges - see core_tools.
+        'sharp': True,
+        'deflection': (0.02, 0.15),
+        'drawing': False,
+        'params': [
+            _e('profile', 'Belt profile', 'HTD5M',
+               ['GT2', 'HTD3M', 'HTD5M', 'HTD8M', 'T5', 'T10']),
+            _i('teeth', 'Number of teeth', 20, minimum=6, maximum=200),
+            _f('belt_width', 'Belt width', 15.0),
+            _f('bore_diameter', 'Bore diameter', 8.0),
+            _f('hub_diameter', 'Hub diameter (0 = none)', 22.0, minimum=0.0),
+            _f('hub_length', 'Hub protrusion', 10.0, minimum=0.0),
+            _e('flange_style', 'Flanges', 'both', ['both', 'one', 'none']),
+        ],
+    },
+    'sprocket': {
+        'label': 'Roller Chain Sprocket (ISO 606)',
+        'category': 'Gears & Pulleys',
+        'factory': 'lib_sprockets:create_sprocket',
+        'derive': 'standards:derive_sprocket',
+        # sharp=True for the mesh control, not the edges - see core_tools.
+        'sharp': True,
+        'deflection': (0.02, 0.15),
+        'drawing': False,
+        'params': [
+            _e('chain', 'Chain size', '08B',
+               ['05B', '06B', '08B', '10B', '12B', '16B', '20B',
+                '35', '40', '50', '60']),
+            _i('teeth', 'Number of teeth', 19, minimum=7, maximum=240),
+            _i('strands', 'Strands (1 = simplex, 2 = duplex)', 1,
+               minimum=1, maximum=2),
+            _f('bore_diameter', 'Bore diameter', 20.0),
+            _f('hub_diameter', 'Hub diameter (0 = none)', 40.0, minimum=0.0),
+            _f('hub_length', 'Hub protrusion', 15.0, minimum=0.0),
         ],
     },
     'v_belt_pulley': {
@@ -259,11 +362,21 @@ def get_part(part_id):
         raise ValueError(f"Unknown part type: {part_id}. Known parts: {known}")
 
 
-def load_factory(spec):
-    """Resolve "module:function" into the actual callable (imports on demand)."""
-    module_name, _, func_name = spec['factory'].partition(':')
+def load_hook(dotted):
+    """Resolve "module:function" into a callable, importing on demand."""
+    module_name, _, func_name = dotted.partition(':')
+    if not module_name or not func_name:
+        raise ValueError(f"Malformed hook {dotted!r}, expected 'module:function'")
     module = importlib.import_module(module_name)
-    return getattr(module, func_name)
+    try:
+        return getattr(module, func_name)
+    except AttributeError:
+        raise ValueError(f"{module_name} has no function {func_name!r}")
+
+
+def load_factory(spec):
+    """Resolve the part's geometry function (imports FreeCAD-using libs on demand)."""
+    return load_hook(spec['factory'])
 
 
 def coerce_args(spec, raw_args):
@@ -308,6 +421,70 @@ def coerce_args(spec, raw_args):
         named[param['name']] = value
 
     return values + list(spec.get('extra_args', [])), named
+
+
+def resolve_args(spec, raw_args):
+    """
+    Turn LabVIEW's raw strings into the exact call the geometry function
+    expects. This is THE entry point - both freecad_worker (which builds
+    the shape) and labview_api.validate (which pre-flights it) go through
+    here, so the dialog can never disagree with what the backend does.
+
+    Returns (call_args, call_kwargs, values):
+      * without a derive hook - positional args, exactly as before
+      * with one              - keyword args from the hook, which is what
+                                decouples UI parameter order from the
+                                geometry function's signature
+
+    'values' is what the drawing's parameter block prints: the derived
+    dimensions when there are any, because a blueprint should show
+    "pitch 12.7, 19 teeth", not "chain 08B".
+
+    Note that a derive hook runs AFTER coerce_args, so its outputs have
+    NOT been through the catalog's min/max checks - a hook that computes
+    an impossible dimension has to raise ValueError itself. Anything else
+    it raises is wrapped, so a typo in a hook surfaces as a readable UI
+    message instead of a bare KeyError.
+    """
+    call_args, values = coerce_args(spec, raw_args)
+
+    dotted = spec.get('derive')
+    if not dotted:
+        return call_args, {}, values
+
+    hook = load_hook(dotted)
+    try:
+        derived = hook(dict(values))
+    except ValueError:
+        raise
+    except Exception as error:
+        raise ValueError(f"{dotted} failed: {type(error).__name__}: {error}")
+
+    if not isinstance(derived, dict):
+        raise ValueError(f"{dotted} must return a dict, got {type(derived).__name__}")
+
+    merged = dict(values)
+    merged.update(derived)
+    return [], derived, merged
+
+
+def mesh_settings(spec):
+    """
+    (linear, angular) STL deflection for this part, or None to let
+    core_tools choose. Fine meshes are the difference between a crisp
+    preview and a multi-megabyte STL that makes the LabVIEW 3D Picture
+    control crawl, so a part with a lot of small features can coarsen it.
+    """
+    deflection = spec.get('deflection')
+    if deflection is None:
+        return None
+    try:
+        linear, angular = deflection
+        return float(linear), float(angular)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"'deflection' must be a (linear, angular) pair, got {deflection!r}"
+        )
 
 
 # --------------------------------------------------------------------------

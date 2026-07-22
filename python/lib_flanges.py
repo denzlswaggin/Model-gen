@@ -1,6 +1,8 @@
 import FreeCAD
 import Part
 import math
+
+import lib_common
 from core_tools import EPS
 
 
@@ -48,11 +50,7 @@ def create_circular_flange(outer_diameter, bore_diameter, thickness,
         hole.translate(FreeCAD.Vector(x, y, -EPS))
         result = result.cut(hole)
 
-    result.sewShape()
-    result = result.removeSplitter()
-
-    result.fix(1e-6, 1e-6, 1e-6)
-    return result
+    return lib_common.finish(result)
 
 
 def create_pillow_block(bore_diameter, boss_diameter, center_height,
@@ -153,8 +151,4 @@ def create_pillow_block(bore_diameter, boss_diameter, center_height,
 
         result = result.cut(tool)
 
-    result.sewShape()
-    result = result.removeSplitter()
-
-    result.fix(1e-6, 1e-6, 1e-6)
-    return result
+    return lib_common.finish(result)
