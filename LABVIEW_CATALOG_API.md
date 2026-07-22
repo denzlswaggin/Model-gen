@@ -256,3 +256,42 @@ re-enter `Init` to reopen the session).
 
 The part appears in the right category with a correct guide, correct row count,
 correct defaults and working validation. **LabVIEW is never opened for editing.**
+
+## 8. Drawings
+
+Every part now produces a drawing alongside the model: `drawing_<id>.svg`
+(an A4 sheet with three views, the title block and a note block) and
+`drawing_<id>.dxf` (the same geometry at 1:1, for CAD or CAM).
+
+There is no PDF. PDF export lives in `TechDrawGui`, which cannot load in
+any console interpreter, so it was never possible from LabVIEW - the old
+code failed on every run and the worker swallowed it. See
+`python/lib_techdraw.py`.
+
+### Wiring it up
+
+**Nothing is required.** `generate_model(part_type, args)` already writes
+the drawing; a Python Node with two inputs keeps working unchanged.
+
+**To let the user turn it off** (it costs roughly 1-9 seconds depending on
+the part), add a third input to the Python Node:
+
+```
+main_generator.generate_model(part_type, measurements, drawing)
+                                                       ^ Boolean
+```
+
+**To open the drawing**, ask for its path and wire that to a browser (SVG)
+or your CAD (DXF):
+
+```
+query("drawing_paths", "spur_gear")
+  -> C:\...\drawing_spur_gear.svg <TAB> C:\...\drawing_spur_gear.dxf
+```
+
+Returns an empty string when the part has drawings switched off, so the
+Open button can just test for empty and grey itself out.
+
+The paths are where the files *will* be written - generate the part
+first. They are not returned from `generate_model` because its stdout is
+reserved for the model path, which LabVIEW receives verbatim.

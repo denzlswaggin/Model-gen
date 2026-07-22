@@ -1069,13 +1069,155 @@ def test_drawing_writes_svg_and_dxf():
             raise AssertionError(f"parameter block is missing {expected!r}")
 
     # Three projected views, each placed and y-flipped onto the sheet.
-    if svg.count('scale(1,-1)') != 3:
-        raise AssertionError(
-            f"expected 3 placed views, found {svg.count('scale(1,-1)')}")
+    # Matched by shape rather than by the literal "scale(1,-1)" the first
+    # version looked for - the scale is a real ratio now, not always 1.
+    placed = _svg_view_bounds(svg)
+    if len(placed) != 3:
+        raise AssertionError(f"expected 3 placed views, found {len(placed)}")
 
-    for path in written.values():
-        os.remove(path)
+    # Negative y scale, or every view comes out mirrored.
+    import re
+    for _, scale_y in re.findall(r'scale\(([-\d.]+),([-\d.]+)\)', svg):
+        if float(scale_y) >= 0:
+            raise AssertionError("view is not y-flipped for SVG coordinates")
+
+    for kind in ('svg', 'dxf'):
+        os.remove(written[kind])
     os.rmdir(output)
+
+
+def _svg_view_bounds(svg):
+    """
+    Bounding box of each placed view on a composed sheet, in page mm.
+
+    Has to understand <circle> as well as <path>: an axial view of
+    anything turned is nothing BUT circles, and a parser that only reads
+    path data reports such a view as a couple of millimetres of nothing.
+    That is not hypothetical - it is what made the stepped shaft look
+    broken when it was fine.
+    """
+    import re
+    bounds = []
+    groups = re.findall(
+        r'<g transform="translate\(([-\d.]+),([-\d.]+)\) '
+        r'scale\(([-\d.]+),([-\d.]+)\)">(.*?)\n?</g>', svg, re.S)
+
+    for raw_x, raw_y, raw_sx, raw_sy, fragment in groups:
+        offset_x, offset_y = float(raw_x), float(raw_y)
+        scale_x, scale_y = float(raw_sx), float(raw_sy)
+        points = []
+
+        for data in re.findall(r'd="([^"]*)"', fragment):
+            numbers = re.findall(r'-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?', data)
+            letters = re.findall(r'[A-Za-z]', data)
+            # Endpoints are enough: TechDraw tessellates, so consecutive
+            # points bound the curve closely.
+            if 'A' in letters:
+                continue
+            values = [float(n) for n in numbers]
+            points.extend(zip(values[0::2], values[1::2]))
+
+        for cx, cy, radius in re.findall(
+                r'<circle cx\s*="([-\d.eE+]+)" cy\s*="([-\d.eE+]+)" '
+                r'r\s*="([-\d.eE+]+)"', fragment):
+            cx, cy, radius = float(cx), float(cy), float(radius)
+            points.extend([(cx - radius, cy - radius), (cx + radius, cy + radius)])
+
+        if not points:
+            continue
+        xs = [offset_x + scale_x * px for px, _ in points]
+        ys = [offset_y + scale_y * py for _, py in points]
+        bounds.append((min(xs), max(xs), min(ys), max(ys)))
+    return bounds
+
+
+def test_drawing_views_stay_inside_their_cells():
+    """
+    Every view must sit in its own cell, inside the frame, and clear of
+    the title block.
+
+    The first version of this laid views out at fixed coordinates and
+    trusted view.Scale to shrink them. It does not: view.Scale changes
+    nothing about what getVisibleEdges or viewPartAsSvg return, verified
+    identical at 0.5, 1.0 and 2.0. So everything was drawn at 1:1 and
+    anything bigger than a bolt overlapped its neighbour or ran off the
+    sheet.
+    """
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_layout')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        # A big one, a long thin one, and a small one.
+        for part_id in ('sprocket', 'stepped_shaft', 'hex_bolt'):
+            spec = parts_catalog.get_part(part_id)
+            raw = [str(p['default']) for p in spec['params']]
+            args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            written = lib_techdraw.create_drawing(shape, part_id, values, output)
+
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                svg = handle.read()
+
+            bounds = _svg_view_bounds(svg)
+            if len(bounds) != 3:
+                raise AssertionError(
+                    f"{part_id}: measured {len(bounds)} views, expected 3")
+
+            for x0, x1, y0, y1 in bounds:
+                # Inside the drawing frame.
+                if not (20 <= x0 and x1 <= 287 and 10 <= y0 and y1 <= 200):
+                    raise AssertionError(
+                        f"{part_id}: view at x {x0:.1f}..{x1:.1f} "
+                        f"y {y0:.1f}..{y1:.1f} runs outside the frame")
+                # Clear of the title block at x 167..287, y 160..200.
+                if x1 > 167 and y1 > 160:
+                    raise AssertionError(
+                        f"{part_id}: view overlaps the title block")
+
+            # Front over top, both on the same centre line - that is what
+            # makes it a first-angle projection rather than three
+            # unrelated pictures.
+            front, top = bounds[0], bounds[1]
+            close((front[0] + front[1]) / 2, (top[0] + top[1]) / 2,
+                  tolerance=0.5, what=f'{part_id} front/top alignment')
+            if not front[3] < top[2]:
+                raise AssertionError(
+                    f"{part_id}: front and top views overlap vertically")
+
+            # The title block must state the scale actually used.
+            if f">{written['scale']}<" not in svg:
+                raise AssertionError(
+                    f"{part_id}: title block does not show {written['scale']}")
+
+            for path in (written['svg'], written['dxf']):
+                os.remove(path)
+    finally:
+        if os.path.isdir(output):
+            os.rmdir(output)
+
+
+def test_drawing_can_be_switched_off():
+    """LabVIEW needs to be able to skip the drawing - it costs seconds."""
+    import labview_api
+
+    paths = labview_api.query('drawing_paths', 'spur_gear')
+    if paths.count('\t') != 1:
+        raise AssertionError(f"expected 'svg<TAB>dxf', got {paths!r}")
+    svg, dxf = paths.split('\t')
+    if not svg.endswith('drawing_spur_gear.svg') or not dxf.endswith('.dxf'):
+        raise AssertionError(f"unexpected drawing paths: {paths!r}")
+
+    # A part with drawings off reports nothing, so the UI can grey out.
+    spec = parts_catalog.get_part('spur_gear')
+    was = spec['drawing']
+    try:
+        spec['drawing'] = False
+        if labview_api.query('drawing_paths', 'spur_gear') != '':
+            raise AssertionError("a part with drawings off still reported paths")
+    finally:
+        spec['drawing'] = was
 
 
 def test_every_drawing_part_actually_draws():
@@ -1173,6 +1315,7 @@ CATALOG_TESTS = [
     test_sprocket_dimensions_follow_iso_606,
     test_sprocket_flank_radius_barely_moves_with_tooth_count,
     test_sprocket_derive_hook_catches_it_first,
+    test_drawing_can_be_switched_off,
 ]
 
 GEOMETRY_TESTS = [
@@ -1202,6 +1345,7 @@ GEOMETRY_TESTS = [
     test_sprocket_rejects_bad_geometry,
     test_drawings_never_import_the_gui,
     test_drawing_writes_svg_and_dxf,
+    test_drawing_views_stay_inside_their_cells,
     test_every_drawing_part_actually_draws,
     test_every_part_builds,
 ]

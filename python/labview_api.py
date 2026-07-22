@@ -176,6 +176,7 @@ def query(function, arg1='', arg2=''):
         'list_parts': lambda: list_parts(arg1),
         'get_part_ui': lambda: get_part_ui(arg1),
         'validate': lambda: validate(arg1, arg2),
+        'drawing_paths': lambda: drawing_paths(arg1),
         'part_count': lambda: str(part_count()),
         'catalog_version': lambda: str(catalog_version()),
     }
@@ -184,6 +185,31 @@ def query(function, arg1='', arg2=''):
             f"Unknown query '{function}'. Valid: {', '.join(sorted(routes))}"
         )
     return routes[function]()
+
+
+def drawing_paths(part_id):
+    """
+    Where this part's drawing files land, as 'svg<TAB>dxf'.
+
+    Returns an empty string for a part with drawings switched off, so
+    LabVIEW can just test for empty and grey out its Open button.
+
+    Needed as its own call because the worker's stdout is reserved for
+    the model path - main_generator hands that straight back - so the
+    drawing paths cannot ride along with it.
+
+    The paths are where the files WILL be written; generate the part
+    first. Wire the SVG to a browser or an image viewer and the DXF to
+    whatever CAD you use:
+
+        query("drawing_paths", "spur_gear")
+        -> C:\\...\\drawing_spur_gear.svg<TAB>C:\\...\\drawing_spur_gear.dxf
+    """
+    spec = parts_catalog.get_part(part_id)
+    if not spec.get('drawing'):
+        return ''
+    base = os.path.join(_HERE, f"drawing_{part_id}")
+    return _table([(base + '.svg', base + '.dxf')])
 
 
 def part_count():

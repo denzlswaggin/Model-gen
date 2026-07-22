@@ -43,7 +43,11 @@ if __name__ == '__main__':
         # interpreter at all, so the except below swallowed a failure on
         # EVERY run and the process still exited 0 - drawings looked like
         # they worked and never once existed. See lib_techdraw.
-        if spec.get('drawing'):
+        # main_generator sets MODELGEN_DRAWING from the 'drawing' argument
+        # LabVIEW passes it. Default on, so a Python Node still wired with
+        # only two inputs keeps working and gets drawings.
+        wanted = os.environ.get('MODELGEN_DRAWING', '1') != '0'
+        if spec.get('drawing') and wanted:
             try:
                 note_template = spec.get('thread_note')
                 written = lib_techdraw.create_drawing(

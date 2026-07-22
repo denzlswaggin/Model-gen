@@ -85,7 +85,7 @@ CATALOG = {
         'category': 'Fasteners',
         'factory': 'lib_fasteners:create_hex_bolt',
         'sharp': True,
-        'drawing': False,
+        'drawing': True,
         'params': [
             _e('thread_size', 'Thread size', 'M8', METRIC_SIZES),
             _f('bolt_length', 'Bolt length', 30.0),
@@ -96,7 +96,7 @@ CATALOG = {
         'category': 'Fasteners',
         'factory': 'lib_fasteners:create_socket_head_screw',
         'sharp': True,
-        'drawing': False,
+        'drawing': True,
         'params': [
             _e('thread_size', 'Thread size', 'M8', METRIC_SIZES),
             _f('screw_length', 'Screw length', 30.0),
@@ -129,7 +129,7 @@ CATALOG = {
         'category': 'Fasteners',
         'factory': 'lib_fasteners:vytvor_podlozku',
         'sharp': False,
-        'drawing': False,
+        'drawing': True,
         'extra_args': [0],
         'params': [
             _f('inner_diameter', 'Inner diameter', 8.4),
@@ -142,7 +142,7 @@ CATALOG = {
         'category': 'Shafts & Flanges',
         'factory': 'lib_fasteners:vytvor_hridel',
         'sharp': False,
-        'drawing': False,
+        'drawing': True,
         'extra_args': [0],
         'params': [
             _f('flange_radius', 'Flange radius', 20.0),
@@ -193,7 +193,7 @@ CATALOG = {
         'category': 'Shafts & Flanges',
         'factory': 'lib_flanges:create_circular_flange',
         'sharp': True,
-        'drawing': False,
+        'drawing': True,
         'params': [
             _f('outer_diameter', 'Outer diameter', 100.0),
             _f('bore_diameter', 'Bore diameter', 40.0),
@@ -208,7 +208,7 @@ CATALOG = {
         'category': 'Shafts & Flanges',
         'factory': 'lib_flanges:create_pillow_block',
         'sharp': True,
-        'drawing': False,
+        'drawing': True,
         'params': [
             _f('bore_diameter', 'Bearing seat bore (bearing OD)', 52.0),
             _f('boss_diameter', 'Body outer diameter', 78.0),
@@ -227,7 +227,7 @@ CATALOG = {
         'category': 'Enclosures',
         'factory': 'lib_fasteners:vytvor_l_profil',
         'sharp': True,
-        'drawing': False,
+        'drawing': True,
         'params': [
             _f('length', 'Length', 60.0),
             _f('width', 'Width', 40.0),
@@ -240,7 +240,7 @@ CATALOG = {
         'category': 'Enclosures',
         'factory': 'lib_fasteners:vytvor_housing',
         'sharp': True,
-        'drawing': False,
+        'drawing': True,
         'params': [
             _f('outer_length', 'Outer length', 80.0),
             _f('outer_width', 'Outer width', 60.0),
