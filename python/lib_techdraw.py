@@ -77,7 +77,7 @@ VIEW_CELLS = {
 
 # Free strip to the LEFT of the title block, which is where a drawing
 # conventionally carries its notes.
-NOTE_BLOCK = (26.0, 186.0, 78.0, 12.0)
+NOTE_BLOCK = (26.0, 182.0, 78.0, 16.0)
 
 # Where the cutting-data table sits when a part has one.
 TABLE_BOX = (196.0, 16.0, 87.0, 66.0)
@@ -133,7 +133,7 @@ DEFAULT_DRAWN_BY = 'Daniel'
 TITLE_BLOCK_FIELDS = (
     'TITLE', 'DRAWING_NO', 'DRAWN_BY', 'DATE', 'APPROVED_BY',
     'APPROVED_DATE', 'MATERIAL', 'MASS', 'SCALE', 'SHEET', 'COMPANY',
-    'FORMAT', 'REV', 'TOLERANCE',
+    'FORMAT', 'REV', 'TOLERANCE', 'ROUGHNESS',
 )
 
 GENERAL_TOLERANCE = 'ISO 2768-mK'
@@ -1296,14 +1296,17 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
     if table_rows:
         body.append(_data_table(table_rows, TABLE_BOX))
 
-    # General roughness, stated once for everything not marked
-    # otherwise. Sits in the clear corner of the notes box - it used to
-    # be at coordinates from the previous template and landed on top of
-    # the note text, with its companion marker inside the title block.
-    # Sits on the "General roughness:" caption in the template, so the
-    # mark reads as a note rather than a stray tick in the corner.
-    body.append(_surface_finish(78.0, 181.0, standards.roughness('general'),
-                                text_size=2.5))
+    # The general roughness is a NOTE, so it is written as one, in the
+    # template's own note line - see the {{ROUGHNESS}} field.
+    #
+    # It used to be drawn here as an ISO 1302 mark floating in the notes
+    # box, and no amount of resizing or repositioning stopped it reading
+    # as a stray tick. The reason is structural: the label sits on the
+    # tail at the TOP of the mark, about 7 mm above the apex it is placed
+    # by, so it lined up with the note line ABOVE its own caption however
+    # the apex was moved. A finish mark belongs against a surface, and
+    # this one has no surface to point at - it applies to everything
+    # unmarked - so it is words.
 
     sheet = _fill_template(template_text, fields or {})
 
@@ -1504,6 +1507,7 @@ def create_drawing(shape, part_type, params, output_dir,
             'FORMAT': 'A4',
             'REV': revision,
             'TOLERANCE': GENERAL_TOLERANCE,
+            'ROUGHNESS': f"Ra {standards.roughness('general'):g}",
         }
 
         lines = _parameter_lines(part_type, params, material, thread_note,

@@ -2032,9 +2032,13 @@ def test_roughness_symbols_are_in_proportion():
             ys = [float(match.group(i)) for i in (2, 4, 6, 8)]
             symbols.append((min(xs), max(xs), min(ys), max(ys)))
 
-        labels = list(re.finditer(
+        # Only marks in the DRAWING area, which are the ones pointing at a
+        # surface. The general roughness is a written note, not a mark -
+        # it has no surface to point at.
+        labels = [m for m in re.finditer(
             r'<text x="([-\d.]+)" y="([-\d.]+)"[^>]*font-size="([\d.]+)"'
-            r'[^>]*>(Ra [\d.]+)</text>', svg))
+            r'[^>]*>(Ra [\d.]+)</text>', svg)
+            if float(m.group(2)) < 155]
         if not labels:
             raise AssertionError("no roughness callouts on the sheet")
 
@@ -2061,6 +2065,51 @@ def test_roughness_symbols_are_in_proportion():
 
         for kind in ('svg', 'dxf'):
             os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def test_no_floating_marks_in_the_notes_box():
+    """
+    The notes box holds text. Nothing is drawn into it.
+
+    The general roughness used to be an ISO 1302 mark placed there, and
+    it read as a stray tick however it was sized or moved. The reason is
+    structural rather than cosmetic: a finish mark carries its label on
+    the tail at the TOP of the symbol, about 7 mm above the apex it is
+    positioned by, so it always lined up with the note line ABOVE its own
+    caption. A mark belongs against a surface; the general roughness has
+    no surface to point at, so it is a written note.
+    """
+    import re
+
+    output = os.path.join(_HERE, '_test_notes')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        for part_id in ('spur_gear', 'timing_pulley', 'hex_bolt'):
+            written, svg = _drawing_for(part_id, output)
+
+            for match in re.finditer(
+                    r'<path d="M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+) '
+                    r'L ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+)" />', svg):
+                ys = [float(match.group(i)) for i in (2, 4, 6, 8)]
+                xs = [float(match.group(i)) for i in (1, 3, 5, 7)]
+                if min(ys) > 155 and max(xs) < 107:
+                    raise AssertionError(
+                        f"{part_id}: something is drawn in the notes box at "
+                        f"x={min(xs):.1f} y={min(ys):.1f}")
+
+            # The roughness still has to be STATED, just in words.
+            if f"Ra {standards.roughness('general'):g}" not in svg:
+                raise AssertionError(
+                    f"{part_id}: the general roughness note has gone missing")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
     finally:
         if os.path.isdir(output):
             for leftover in os.listdir(output):
@@ -2293,6 +2342,7 @@ GEOMETRY_TESTS = [
     test_section_always_cuts_through_a_tooth,
     test_annotation_stays_out_of_the_title_block,
     test_roughness_symbols_are_in_proportion,
+    test_no_floating_marks_in_the_notes_box,
     test_section_cuts_exactly_where_it_should,
     test_section_is_hatched_and_labelled,
     test_hatch_leaves_holes_empty,
