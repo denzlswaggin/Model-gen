@@ -77,7 +77,7 @@ VIEW_CELLS = {
 
 # Free strip to the LEFT of the title block, which is where a drawing
 # conventionally carries its notes.
-NOTE_BLOCK = (26.0, 183.0, 78.0, 15.0)
+NOTE_BLOCK = (26.0, 186.0, 78.0, 12.0)
 
 # Where the cutting-data table sits when a part has one.
 TABLE_BOX = (196.0, 16.0, 87.0, 66.0)
@@ -668,7 +668,7 @@ def _section_measure(faces):
             (max(us) + min(us)) / 2.0, (max(vs) + min(vs)) / 2.0)
 
 
-def _surface_finish(x, y, ra, machined=True, size=1.0):
+def _surface_finish(x, y, ra, machined=True, text_size=2.5):
     """
     ISO 1302 surface finish symbol: the open V, with a bar across it when
     material removal is required, and the Ra value on its tail.
@@ -677,16 +677,16 @@ def _surface_finish(x, y, ra, machined=True, size=1.0):
     general roughness applies to everything unmarked - saying a bore is
     Ra 1.6 needs the symbol at the bore.
     """
-    s = size
     label = f"Ra {ra:g}"
 
-    # ISO 1302 proportions: the symbol stands about twice the height of
-    # the text on its tail, and the tail is as long as that text needs.
-    # Using a fixed dimension-text size instead made "Ra 3.2" 9.9 mm wide
-    # against a 9.0 mm symbol - bigger than the mark it belongs to, and
-    # overhanging the end of its own tail.
-    text_size = max(1.8, 5.0 * s)
-    tail = len(label) * text_size * 0.55 + 1.2 * s
+    # ISO 1302 sizes the mark FROM the text, not the other way round: for
+    # lettering of height h the symbol stands about 2.9h tall, which puts
+    # the closing bar about 1.7h wide. Driving it the other way - a size
+    # factor with the text derived from it - left the triangle 2.7 mm
+    # wide against an 8.6 mm tail, so it read as a stray tick next to
+    # some floating text rather than as a symbol.
+    s = text_size * 0.28
+    tail = len(label) * text_size * 0.55 + 0.8
 
     apex_x, apex_y = x, y
     left_x, left_y = x - 3.0 * s, y - 5.2 * s
@@ -1008,7 +1008,7 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
                 pieces.append(_surface_finish(
                     page_x + radius * scale * 0.7,
                     page_y + radius * scale * 0.7,
-                    standards.roughness('bore'), size=0.55))
+                    standards.roughness('bore'), text_size=2.2))
                 pieces.append(_datum_label(
                     page_x, page_y + radius * scale, 'A', size=0.9))
 
@@ -1302,8 +1302,8 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
     # the note text, with its companion marker inside the title block.
     # Sits on the "General roughness:" caption in the template, so the
     # mark reads as a note rather than a stray tick in the corner.
-    body.append(_surface_finish(80.0, 179.0, standards.roughness('general'),
-                                size=0.45))
+    body.append(_surface_finish(78.0, 181.0, standards.roughness('general'),
+                                text_size=2.5))
 
     sheet = _fill_template(template_text, fields or {})
 
