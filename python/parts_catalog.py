@@ -150,6 +150,44 @@ CATALOG = {
             _f('shaft_height', 'Shaft height', 60.0),
         ],
     },
+    'stepped_shaft': {
+        'label': 'Stepped Transmission Shaft',
+        'category': 'Shafts & Flanges',
+        'factory': 'lib_shafts:create_stepped_shaft',
+        'derive': 'standards:derive_stepped_shaft',
+        # sharp=True is not about crisp edges here, it is the only path
+        # with working mesh control: exportStl ignores its tolerance and
+        # turns this shaft into a 5.5 MB STL. See core_tools.
+        'sharp': True,
+        'deflection': (0.05, 0.3),
+        'drawing': False,
+        'params': [
+            # Steps run from the z=0 end upward. A diameter of 0 ends the
+            # shaft, which is how a flat array carries a variable number
+            # of steps. The defaults are a typical small gearbox shaft:
+            # bearing seat, gear seat, bearing seat.
+            _f('step1_diameter', 'Step 1 diameter', 20.0, minimum=0.0),
+            _f('step1_length', 'Step 1 length', 30.0, minimum=0.0),
+            _f('step2_diameter', 'Step 2 diameter', 25.0, minimum=0.0),
+            _f('step2_length', 'Step 2 length', 45.0, minimum=0.0),
+            _f('step3_diameter', 'Step 3 diameter', 20.0, minimum=0.0),
+            _f('step3_length', 'Step 3 length', 30.0, minimum=0.0),
+            _f('step4_diameter', 'Step 4 diameter (0 = unused)', 0.0, minimum=0.0),
+            _f('step4_length', 'Step 4 length', 0.0, minimum=0.0),
+            _f('step5_diameter', 'Step 5 diameter (0 = unused)', 0.0, minimum=0.0),
+            _f('step5_length', 'Step 5 length', 0.0, minimum=0.0),
+            _e('transition_style', 'Shoulder relief', 'fillet',
+               ['fillet', 'chamfer']),
+            _f('transition_size', 'Shoulder relief size', 1.0),
+            _f('end_chamfer', 'End chamfer', 1.0),
+            _i('keyway_step', 'Keyway on step (0 = none)', 2,
+               minimum=0, maximum=5),
+            _f('keyway_length', 'Keyway length', 30.0, minimum=0.0),
+            _i('circlip_step', 'Retaining ring groove on step (0 = none)', 1,
+               minimum=0, maximum=5),
+            _e('centre_holes', 'DIN 332 centre holes', 'yes', ['yes', 'no']),
+        ],
+    },
     'flange': {
         'label': 'Circular Flange',
         'category': 'Shafts & Flanges',

@@ -2,8 +2,8 @@
 
 Planned direction for the part catalog, agreed 2026-07-22.
 
-**Progress:** Phase 0 complete. Phase 1 part 1 (involute spur gear)
-complete. Next up is part 2, the stepped shaft.
+**Progress:** Phase 0 complete. Phase 1 parts 1 (involute spur gear) and 2
+(stepped shaft) complete. Next up is part 3, the timing belt pulley.
 
 ## Why this direction
 
@@ -179,8 +179,31 @@ centre holes at both ends.
 and size, keyway step index and length, circlip step index, centre-holes
 flag.
 
-**Difficulty: medium.** Lowest-risk of the four — a reasonable warm-up if
-the gear feels like too much to open on.
+**Difficulty: medium.** — **DONE.** `lib_shafts.create_stepped_shaft`,
+derive hook `standards.derive_stepped_shaft`. Built as one revolved
+profile, so the shoulder fillets and end chamfers are just arcs and lines
+in the wire — they cost nothing and cannot land on the wrong edge the way
+a face-referenced fillet operation can.
+
+Three things worth recording:
+
+- **`obround_slot_tool` cut every blind pocket EPS too deep.** It adds an
+  EPS overhang at *both* ends, which is right for a slot that breaks
+  through and wrong for a keyway: the DIN 6885 t1 of 4.0 mm on a 25 mm
+  shaft came out at 5.0. Nothing failed — the shape stayed valid and the
+  volume stayed plausible. It now takes `through=False`.
+- **A shaft keyway takes t1, a hub keyway takes t2**, and they are
+  different numbers (4.0 vs 3.3 on a 25 mm shaft). `lib_common.keyway_tool`
+  is the hub one; `lib_shafts._keyway_tool` is the shaft one. Easy to
+  swap and wrong either way round.
+- **A chamfered shoulder is *heavier* than a filleted one**, which sounds
+  backwards. Both relieve an internal corner so both add material next to
+  a sharp one, but the fillet arc is tangent to the shoulder face and the
+  cylinder so it hugs the corner, while the chamfer chord cuts across and
+  leaves the circular segment behind. The test asserts the difference as a
+  quantity (one 90° segment per transition, swept by Pappus — predicted
+  77.661, measured 77.660), which is what proves the arcs are genuinely
+  tangent rather than merely plausible.
 
 ### 3. Timing belt pulley
 
@@ -221,6 +244,13 @@ not invention.
    slightly off yields a wire that will not close and a `Part.Face` that
    throws. This is what 0.4 is for.
 4. **Preview size.** See 0.5 — land it before the gear.
+   **Caveat found building the shaft:** `deflection` only bites on the
+   sharp/MeshPart path. `Shape.exportStl`'s tolerance argument is
+   effectively ignored — 0.05, 0.2 and 0.5 all produced the same 5.5 MB
+   file from freshly built shapes. So a part that needs its mesh size
+   controlled must be `sharp: True`, regardless of whether its edges are
+   actually sharp. The shaft went 5.9 MB → 245 KB on that basis. Worth
+   revisiting whether `export_model` should just always use MeshPart.
 5. **Drawings.** All four parts deserve dimensioned PDFs and none will get
    one: the TechDraw path is a silent no-op when the worker runs headlessly
    under FreeCAD's bundled `python.exe`, and `freecad_worker.py:38` swallows

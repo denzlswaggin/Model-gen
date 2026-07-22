@@ -22,6 +22,12 @@ This project is a Model-Driven Engineering application. It uses \*\*LabVIEW\*\* 
 
 &#x20;   \*   `lib\_flanges.py`: Flanges and housings.
 
+&#x20;   \*   `lib\_shafts.py`: Stepped transmission shafts.
+
+&#x20;   \*   `lib\_common.py`: Shared geometry - hex prisms, bolt circles, obround slots, keyways, chamfers, involute flanks, and `finish()`.
+
+&#x20;   \*   `standards.py`: Dimension tables (DIN 6885, DIN 471, ISO 606, ISO 4014, timing belts, ISO 53 gear geometry) and the catalog's derive hooks. \*\*Must never import FreeCAD\*\* - it also runs inside LabVIEW's own Python session.
+
 \*   \*\*`lib\_techdraw.py`:\*\* Handles the 2D blueprint generation using FreeCAD's TechDraw module.
 
 \*   \*\*`core\_tools.py`:\*\* Contains shared utilities (e.g., STL/STEP export functions, `EPS` constant).

@@ -455,6 +455,108 @@ def derive_spur_gear(values):
     }
 
 
+MAX_SHAFT_STEPS = 5
+
+
+def derive_stepped_shaft(values):
+    """
+    Expand the stepped shaft UI parameters.
+
+    The LabVIEW Measurements array is flat, so a variable number of steps
+    is collected as a fixed set of diameter/length pairs and a diameter
+    of 0 means "this step is not used". Trailing unused steps are simply
+    dropped; a gap in the middle is rejected, because a shaft with a
+    hole in the middle of it is a typo, not a design.
+
+    The keyway and the retaining groove are the payoff: the user picks
+    WHICH step carries them, and DIN 6885 and DIN 471 supply every
+    dimension from that step's diameter.
+    """
+    steps = []
+    for index in range(1, MAX_SHAFT_STEPS + 1):
+        diameter = values[f'step{index}_diameter']
+        length = values[f'step{index}_length']
+        if diameter <= 0:
+            continue
+        if steps and len(steps) != index - 1:
+            raise ValueError(
+                f"Step {index} is set but an earlier step is not - fill the "
+                f"steps in from the first, leaving unused ones at 0"
+            )
+        if length <= 0:
+            raise ValueError(f"Step {index} has a diameter but no length")
+        steps.append((diameter, length))
+
+    if not steps:
+        raise ValueError("Set at least one step diameter and length")
+
+    keyway = None
+    keyway_step = int(values['keyway_step'])
+    if keyway_step:
+        if not 1 <= keyway_step <= len(steps):
+            raise ValueError(
+                f"Keyway is on step {keyway_step}, but only {len(steps)} "
+                f"steps are in use"
+            )
+        diameter, length = steps[keyway_step - 1]
+        key = parallel_key(diameter)
+
+        # Checked here, not only in the geometry function, so the LabVIEW
+        # dialog can say this before the worker is launched. The slot
+        # drill has to stay clear of the shoulder relief at both ends of
+        # the step.
+        usable = length - 2.0 * values['transition_size']
+        if values['keyway_length'] > usable:
+            raise ValueError(
+                f"A {values['keyway_length']:g} mm keyway does not fit step "
+                f"{keyway_step}: it is {length:g} mm long, of which {usable:g} "
+                f"is clear of the shoulders"
+            )
+        if values['keyway_length'] <= key['width']:
+            raise ValueError(
+                f"A keyway on step {keyway_step} must be longer than its "
+                f"{key['width']:g} mm width"
+            )
+
+        keyway = {
+            'step': keyway_step,
+            'length': values['keyway_length'],
+            'width': key['width'],
+            # t1 - into the SHAFT. The hub gets t2, a different number.
+            'depth': key['shaft_depth'],
+        }
+
+    groove = None
+    groove_step = int(values['circlip_step'])
+    if groove_step:
+        if not 1 <= groove_step <= len(steps):
+            raise ValueError(
+                f"Retaining groove is on step {groove_step}, but only "
+                f"{len(steps)} steps are in use"
+            )
+        diameter = steps[groove_step - 1][0]
+        ring = retaining_ring_groove(diameter)
+        groove = {
+            'step': groove_step,
+            'groove_diameter': ring['groove_diameter'],
+            'groove_width': ring['groove_width'],
+        }
+
+    style = str(values['transition_style']).strip().lower()
+    if style not in ('fillet', 'chamfer'):
+        raise ValueError("Transition must be 'fillet' or 'chamfer'")
+
+    return {
+        'steps': steps,
+        'transition_style': style,
+        'transition_size': values['transition_size'],
+        'end_chamfer': values['end_chamfer'],
+        'keyway': keyway,
+        'retaining_groove': groove,
+        'centre_holes': str(values['centre_holes']).strip().lower() == 'yes',
+    }
+
+
 if __name__ == '__main__':
     # Sanity print - no FreeCAD needed, so this runs under any CPython.
     print(f"{len(METRIC_THREADS)} thread sizes, {len(PARALLEL_KEYS)} key bands, "

@@ -555,6 +555,164 @@ def test_gear_keyway_comes_from_the_standard():
     close(small['keyway_width'], 0.0, what='keyway on an unkeyable bore')
 
 
+def test_shaft_keyway_floor_is_at_din_6885_t1():
+    """
+    The keyway floor must sit exactly t1 below the shaft surface.
+
+    This caught a real one. obround_slot_tool adds an EPS overhang at
+    BOTH ends so a slot breaks cleanly out of the far face, which is
+    right for a through slot and wrong for a blind pocket: the keyway
+    came out EPS deeper than asked - 5 mm instead of the 4.0 mm DIN 6885
+    gives for a 25 mm shaft. Nothing failed, the shape stayed valid, it
+    was just a millimetre wrong.
+
+    Probed rather than measured by volume, because a volume close to
+    right is exactly how this hid in the first place.
+    """
+    import lib_shafts
+    shaft = lib_shafts.create_stepped_shaft(
+        [(25.0, 45.0)], keyway={'step': 1, 'length': 30.0,
+                                'width': 8.0, 'depth': 4.0},
+        centre_holes=False)
+
+    surface = 12.5
+    floor = surface - 4.0            # t1 for a 25 mm shaft
+    height = 22.5                    # mid-step, inside the slot
+
+    for radius, should_be_solid in ((floor - 0.1, True), (floor + 0.1, False),
+                                    (surface - 0.1, False)):
+        inside = shaft.isInside(FreeCAD.Vector(radius, 0, height), 1e-7, True)
+        if inside != should_be_solid:
+            raise AssertionError(
+                f"at x={radius:.2f} expected "
+                f"{'material' if should_be_solid else 'slot'}, got the other"
+            )
+
+    # Away from the slot the full diameter must still be there.
+    if not shaft.isInside(FreeCAD.Vector(0, surface - 0.1, height), 1e-7, True):
+        raise AssertionError("the keyway removed material off the slot axis")
+
+
+def test_shaft_dimensions():
+    import lib_shafts
+    steps = [(20.0, 30.0), (25.0, 45.0), (20.0, 30.0)]
+    shaft = lib_shafts.create_stepped_shaft(steps, centre_holes=False,
+                                            end_chamfer=1.0)
+    close(shaft.BoundBox.ZLength, 105.0, tolerance=1e-6, what='overall length')
+
+    # The bounding box of a revolved solid is LOOSE - OCC reports the
+    # control hull of the surface, not the surface - so the outside
+    # diameter is measured from a real section instead.
+    section = shaft.section(Part.makePlane(
+        400, 400, FreeCAD.Vector(-200, -200, 52.5)))
+    largest = max(math.hypot(v.X, v.Y) for v in section.Vertexes)
+    close(largest, 12.5, tolerance=1e-4, what='largest step radius')
+
+
+def test_shaft_retaining_groove_matches_din_471():
+    import lib_shafts
+    plain = lib_shafts.create_stepped_shaft([(20.0, 30.0)], centre_holes=False)
+    grooved = lib_shafts.create_stepped_shaft(
+        [(20.0, 30.0)], centre_holes=False,
+        retaining_groove={'step': 1, 'groove_diameter': 19.0,
+                          'groove_width': 1.35})
+    removed = plain.Volume - grooved.Volume
+    close(removed, math.pi * (10.0 ** 2 - 9.5 ** 2) * 1.35, tolerance=0.01,
+          what='DIN 471 groove volume on a 20 mm shaft')
+
+
+def test_shaft_derive_hook():
+    # Unused trailing steps drop out; the shaft is the ones that are set.
+    derived = standards.derive_stepped_shaft({
+        'step1_diameter': 20.0, 'step1_length': 30.0,
+        'step2_diameter': 25.0, 'step2_length': 45.0,
+        'step3_diameter': 0.0, 'step3_length': 0.0,
+        'step4_diameter': 0.0, 'step4_length': 0.0,
+        'step5_diameter': 0.0, 'step5_length': 0.0,
+        'transition_style': 'fillet', 'transition_size': 1.0,
+        'end_chamfer': 1.0, 'keyway_step': 2, 'keyway_length': 30.0,
+        'circlip_step': 1, 'centre_holes': 'yes',
+    })
+    if derived['steps'] != [(20.0, 30.0), (25.0, 45.0)]:
+        raise AssertionError(f"steps came out as {derived['steps']}")
+    # A SHAFT keyway takes t1, not the t2 a hub bore takes. For 25 mm
+    # those are 4.0 and 3.3 - easy to swap, and wrong either way round.
+    close(derived['keyway']['depth'], 4.0, what='shaft keyway depth t1')
+    close(derived['keyway']['width'], 8.0, what='shaft keyway width')
+    close(derived['retaining_groove']['groove_diameter'], 19.0,
+          what='DIN 471 groove diameter')
+
+    # A gap in the middle of the steps is a typo, not a design.
+    gapped = {
+        'step1_diameter': 20.0, 'step1_length': 30.0,
+        'step2_diameter': 0.0, 'step2_length': 0.0,
+        'step3_diameter': 25.0, 'step3_length': 45.0,
+        'step4_diameter': 0.0, 'step4_length': 0.0,
+        'step5_diameter': 0.0, 'step5_length': 0.0,
+        'transition_style': 'fillet', 'transition_size': 1.0,
+        'end_chamfer': 1.0, 'keyway_step': 0, 'keyway_length': 0.0,
+        'circlip_step': 0, 'centre_holes': 'no',
+    }
+    expect_raises(ValueError, standards.derive_stepped_shaft, gapped)
+
+    # Features cannot name a step that is not in use.
+    beyond = dict(gapped, step2_diameter=25.0, step2_length=45.0,
+                  step3_diameter=0.0, step3_length=0.0, keyway_step=4)
+    expect_raises(ValueError, standards.derive_stepped_shaft, beyond)
+
+
+def test_shaft_rejects_impossible_features():
+    import lib_shafts
+    # Keyway longer than the step that carries it.
+    expect_raises(ValueError, lib_shafts.create_stepped_shaft,
+                  [(25.0, 20.0)], keyway={'step': 1, 'length': 40.0,
+                                          'width': 8.0, 'depth': 4.0})
+    # Transition relief bigger than the step it has to fit inside.
+    expect_raises(ValueError, lib_shafts.create_stepped_shaft,
+                  [(20.0, 30.0), (25.0, 1.0)], transition_size=2.0)
+    # Chamfer that would consume the shaft.
+    expect_raises(ValueError, lib_shafts.create_stepped_shaft,
+                  [(4.0, 30.0)], end_chamfer=3.0)
+    expect_raises(ValueError, lib_shafts.create_stepped_shaft, [])
+
+
+def test_shaft_transition_styles_both_build():
+    import lib_shafts
+    steps = [(20.0, 30.0), (25.0, 45.0), (16.0, 25.0)]
+    volumes = {}
+    for style in ('fillet', 'chamfer'):
+        shape = lib_shafts.create_stepped_shaft(
+            steps, transition_style=style, transition_size=1.5,
+            centre_holes=False)
+        if shape.ShapeType != 'Solid':
+            raise AssertionError(f"{style}: got a {shape.ShapeType}")
+        volumes[style] = shape.Volume
+
+    # The CHAMFER is the heavier of the two, which is the opposite of
+    # what it sounds like. Both relieve an internal corner, so both add
+    # material next to a sharp one - but the fillet arc is tangent to
+    # the shoulder face and to the cylinder, so it hugs the corner,
+    # while the straight chamfer chord cuts across it and leaves the
+    # circular segment between chord and arc behind.
+    #
+    # Asserted as a quantity rather than an inequality, because the exact
+    # difference is what proves the arcs are genuinely tangent: one 90
+    # degree segment per transition, swept round by Pappus.
+    relief = 1.5
+    segment = (math.pi * relief ** 2 / 4.0) - 0.5 * relief ** 2
+    half = math.pi / 4
+    offset = ((4 * relief * math.sin(half) ** 3)
+              / (3 * (2 * half - math.sin(2 * half))) * math.cos(half))
+
+    predicted = sum(
+        2 * math.pi * (centre - offset) * segment
+        # Fillet centres: 10.0 + relief stepping up, 8.0 + relief down.
+        for centre in (10.0 + relief, 8.0 + relief)
+    )
+    close(volumes['chamfer'] - volumes['fillet'], predicted, tolerance=0.05,
+          what='chamfer minus fillet')
+
+
 def test_every_part_builds():
     """
     The real regression net: build every catalog entry at its defaults
@@ -607,6 +765,7 @@ CATALOG_TESTS = [
     test_labview_api_is_freecad_free,
     test_gear_derive_hook_catches_it_first,
     test_gear_keyway_comes_from_the_standard,
+    test_shaft_derive_hook,
 ]
 
 GEOMETRY_TESTS = [
@@ -623,6 +782,11 @@ GEOMETRY_TESTS = [
     test_involute_gear_dimensions,
     test_involute_gear_tooth_count,
     test_involute_gear_rejects_bad_geometry,
+    test_shaft_keyway_floor_is_at_din_6885_t1,
+    test_shaft_dimensions,
+    test_shaft_retaining_groove_matches_din_471,
+    test_shaft_rejects_impossible_features,
+    test_shaft_transition_styles_both_build,
     test_every_part_builds,
 ]
 

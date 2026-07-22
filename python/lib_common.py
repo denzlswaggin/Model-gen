@@ -129,7 +129,8 @@ def bolt_circle_tool(pitch_circle_diameter, hole_diameter, count, depth,
     return Part.makeCompound(holes)
 
 
-def obround_slot_tool(length, width, depth, centre=None, axis=None, along=None):
+def obround_slot_tool(length, width, depth, centre=None, axis=None, along=None,
+                      through=True):
     """
     Cutting tool for a slot with semicircular ends (an obround).
 
@@ -140,6 +141,13 @@ def obround_slot_tool(length, width, depth, centre=None, axis=None, along=None):
 
     Extracted from create_pillow_block, where the feet need exactly this
     so the block can be shifted during belt alignment.
+
+    through=True adds the usual EPS overhang at BOTH ends, so the slot
+    breaks cleanly out of the far face. Set it False for a BLIND slot -
+    a keyway milled into a shaft, say - where the far end of the tool is
+    the finished floor of the pocket. Getting this wrong does not fail,
+    it just quietly cuts EPS deeper than asked: a 4 mm DIN 6885 keyway
+    comes out 5 mm deep and nothing complains.
     """
     if length < width:
         raise ValueError(
@@ -154,7 +162,8 @@ def obround_slot_tool(length, width, depth, centre=None, axis=None, along=None):
 
     radius = width / 2.0
     travel = length - width
-    height = depth + 2 * EPS
+    # Entry side always overhangs; the far side only when cutting through.
+    height = depth + (2 * EPS if through else EPS)
     base = middle - direction * EPS
 
     near = base - run * (travel / 2.0)

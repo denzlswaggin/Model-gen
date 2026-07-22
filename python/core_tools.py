@@ -17,6 +17,13 @@ EPS = 1.0
 # with a lot of small curved features: at the sharp default a high tooth
 # count gear runs to several megabytes of STL, which the LabVIEW 3D
 # Picture control loads slowly.
+#
+# IMPORTANT: 'deflection' only bites on the sharp/MeshPart path below.
+# Shape.exportStl's tolerance argument is effectively ignored - measured
+# on the stepped shaft, 0.05, 0.2 and 0.5 all produced the same 5.5 MB
+# file from freshly built shapes. So a part that needs its mesh size
+# controlled has to be sharp=True; setting 'deflection' on a smooth part
+# changes nothing and is not a mistake worth hunting for silently.
 SHARP_DEFLECTION = (0.005, 0.05)
 SMOOTH_DEFLECTION = (0.05, 0.5)
 
