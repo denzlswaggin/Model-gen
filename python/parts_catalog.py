@@ -74,6 +74,15 @@ METRIC_SIZES = ['M4', 'M5', 'M6', 'M8', 'M10']
 #                 MUST live in a FreeCAD-free module (standards.py): the
 #                 hook also runs inside labview_api.validate, which loads
 #                 in LabVIEW's own Python session where FreeCAD is absent.
+#                 The cut plane is XZ, so this only suits a part whose
+#                 axis is Z. A pillow block's bore runs along Y, and
+#                 cutting it here would slice ACROSS the bore instead of
+#                 along it - hence no section on that one.
+#   section     - True -> the front view is drawn as a longitudinal
+#                 SECTION through the axis, hatched. Anything internal -
+#                 a bore, a keyway, a hub recess - then reads off the cut
+#                 face instead of being hidden behind the outside, which
+#                 is what drafting practice asks for on a rotational part.
 #   fits        - optional {parameter name: ISO 286 class}. A dimension
 #                 whose value came from that parameter is drawn with the
 #                 class appended: bore_diameter H7 gives "20 H7".
@@ -142,6 +151,7 @@ CATALOG = {
         'factory': 'lib_fasteners:vytvor_podlozku',
         'sharp': False,
         'drawing': True,
+        'section': True,
         'extra_args': [0],
         'params': [
             _f('inner_diameter', 'Inner diameter', 8.4),
@@ -155,6 +165,7 @@ CATALOG = {
         'factory': 'lib_fasteners:vytvor_hridel',
         'sharp': False,
         'drawing': True,
+        'section': True,
         'extra_args': [0],
         'params': [
             _f('flange_radius', 'Flange radius', 20.0),
@@ -173,6 +184,7 @@ CATALOG = {
         'sharp': True,
         'deflection': (0.05, 0.3),
         'drawing': True,
+        'section': True,
         'fits': {'step1_diameter': 'k6', 'step2_diameter': 'h6', 'step3_diameter': 'k6'},
         'params': [
             # Steps run from the z=0 end upward. A diameter of 0 ends the
@@ -207,6 +219,7 @@ CATALOG = {
         'factory': 'lib_flanges:create_circular_flange',
         'sharp': True,
         'drawing': True,
+        'section': True,
         'fits': {'bore_diameter': 'H8'},
         'params': [
             _f('outer_diameter', 'Outer diameter', 100.0),
@@ -256,6 +269,7 @@ CATALOG = {
         'factory': 'lib_fasteners:vytvor_housing',
         'sharp': True,
         'drawing': True,
+        'section': True,
         'params': [
             _f('outer_length', 'Outer length', 80.0),
             _f('outer_width', 'Outer width', 60.0),
@@ -270,6 +284,7 @@ CATALOG = {
         'derive': 'standards:derive_spur_gear',
         'sharp': True,
         'drawing': True,
+        'section': True,
         'runout': '0.05',
         'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:gear_drawing_data',
@@ -301,6 +316,7 @@ CATALOG = {
         'sharp': True,
         'deflection': (0.02, 0.15),
         'drawing': True,
+        'section': True,
         'runout': '0.05',
         'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:pulley_drawing_data',
@@ -324,6 +340,7 @@ CATALOG = {
         'sharp': True,
         'deflection': (0.02, 0.15),
         'drawing': True,
+        'section': True,
         'runout': '0.08',
         'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:sprocket_drawing_data',
@@ -345,6 +362,7 @@ CATALOG = {
         'factory': 'lib_gears:create_v_belt_pulley',
         'sharp': False,
         'drawing': True,
+        'section': True,
         'fits': {'d_bore': 'H7', 'key_w': 'Js9'},
         'params': [
             _f('d_out', 'Outer diameter', 100.0),

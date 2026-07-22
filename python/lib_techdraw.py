@@ -403,6 +403,171 @@ def _diameter_dimension(cx, cy, radius, text, angle_deg=45.0, reach=9.0):
     ])
 
 
+def _cross_section(shape, height=None):
+    """
+    The faces where the solid meets a cutting plane through its axis.
+
+    The plane is XZ, so the section runs along the part's axis - a
+    longitudinal section, which is what a rotational part needs. Anything
+    internal (a bore, a keyway, a hub recess) is on the cut face rather
+    than hidden behind the outside.
+
+    The result is exactly planar: every vertex comes back at y = 0, so
+    projecting it is dropping a coordinate rather than an approximation.
+    That is the whole reason for doing the cut here instead of asking
+    TechDraw for a DrawViewSection - that projects, but it hands back no
+    cut faces, so there is nothing to hatch, and its own frame does not
+    line up with anything computed separately.
+    """
+    box = shape.BoundBox
+    reach = max(box.XLength, box.ZLength) * 2.0 + 10.0
+    plane = Part.makePlane(
+        reach * 2, reach * 2,
+        FreeCAD.Vector(box.Center.x - reach, 0, box.Center.z - reach),
+        FreeCAD.Vector(0, 1, 0))
+    cut = shape.common(plane)
+    return [face for face in cut.Faces if face.Area > 1e-6]
+
+
+def _section_polygons(faces, samples=64):
+    """
+    Section faces as (u, v) polygons - outer boundary first, then holes.
+
+    Projection is exact: the faces lie in the XZ plane, so u = x and
+    v = z with nothing discarded but a zero.
+    """
+    polygons = []
+    for face in faces:
+        rings = []
+        outer_hash = None
+        try:
+            outer_hash = face.OuterWire.hashCode()
+        except Exception:
+            pass
+        for wire in face.Wires:
+            points = []
+            for edge in wire.Edges:
+                try:
+                    discretised = edge.discretize(Number=max(samples // 8, 6))
+                except Exception:
+                    continue
+                points.extend((p.x, p.z) for p in discretised)
+            if len(points) < 3:
+                continue
+            is_outer = (outer_hash is not None
+                        and wire.hashCode() == outer_hash)
+            rings.append((is_outer, points))
+        if not rings:
+            continue
+        outer = [pts for flag, pts in rings if flag] or [rings[0][1]]
+        holes = [pts for flag, pts in rings if not flag]
+        polygons.append((outer[0], holes))
+    return polygons
+
+
+def _hatch_lines(polygons, spacing, angle_deg=45.0):
+    """
+    Hatch clipped to the section, ISO style: parallel lines at 45.
+
+    Uses the even-odd rule over every ring at once, so a bore or a keyway
+    punched through a face comes out unhatched without being special-
+    cased - a hole is just another boundary the scanline crosses.
+    """
+    edges = []
+    for outer, holes in polygons:
+        for ring in [outer] + list(holes):
+            for index in range(len(ring)):
+                edges.append((ring[index], ring[(index + 1) % len(ring)]))
+    if not edges:
+        return []
+
+    angle = math.radians(angle_deg)
+    along = (math.cos(angle), math.sin(angle))
+    across = (-math.sin(angle), math.cos(angle))
+
+    offsets = [px * across[0] + py * across[1]
+               for edge in edges for px, py in edge]
+    lowest, highest = min(offsets), max(offsets)
+
+    lines = []
+    steps = int((highest - lowest) / spacing) + 1
+    for step in range(steps + 1):
+        offset = lowest + step * spacing
+        crossings = []
+        for (x0, y0), (x1, y1) in edges:
+            d0 = x0 * across[0] + y0 * across[1] - offset
+            d1 = x1 * across[0] + y1 * across[1] - offset
+            if (d0 > 0) == (d1 > 0):
+                continue
+            if abs(d1 - d0) < 1e-12:
+                continue
+            t = d0 / (d0 - d1)
+            px = x0 + t * (x1 - x0)
+            py = y0 + t * (y1 - y0)
+            crossings.append(px * along[0] + py * along[1])
+
+        crossings.sort()
+        # Even-odd: inside between the 1st and 2nd crossing, the 3rd and
+        # 4th, and so on.
+        for index in range(0, len(crossings) - 1, 2):
+            start, end = crossings[index], crossings[index + 1]
+            if end - start < spacing * 0.05:
+                continue
+            lines.append((
+                (along[0] * start + across[0] * offset,
+                 along[1] * start + across[1] * offset),
+                (along[0] * end + across[0] * offset,
+                 along[1] * end + across[1] * offset),
+            ))
+    return lines
+
+
+def _section_fragment(faces, scale, hatch_spacing_page=2.6):
+    """
+    SVG for a section view: the cut outline, then the hatch inside it.
+
+    Hatch spacing is converted from page millimetres into model units so
+    it comes out the same on paper whatever the drawing scale is.
+    """
+    polygons = _section_polygons(faces)
+    if not polygons:
+        return ''
+
+    outline = []
+    for outer, holes in polygons:
+        for ring in [outer] + list(holes):
+            moves = ' '.join(
+                ('M' if i == 0 else 'L') + f' {x:.4f},{y:.4f}'
+                for i, (x, y) in enumerate(ring))
+            outline.append(f'<path d="{moves} Z" />')
+
+    spacing = hatch_spacing_page / max(scale, 1e-9)
+    hatch = _hatch_lines(polygons, spacing)
+    hatch_paths = ''.join(
+        f'<path d="M {x0:.4f},{y0:.4f} L {x1:.4f},{y1:.4f}" />'
+        for (x0, y0), (x1, y1) in hatch)
+
+    return (
+        f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_VISIBLE}">'
+        + ''.join(outline) + '</g>'
+        + f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">'
+        + hatch_paths + '</g>'
+    )
+
+
+def _section_measure(faces):
+    """(width, height, centre_u, centre_v) of the section, like _measure."""
+    us, vs = [], []
+    for face in faces:
+        box = face.BoundBox
+        us.extend([box.XMin, box.XMax])
+        vs.extend([box.ZMin, box.ZMax])
+    if not us:
+        return 0.0, 0.0, 0.0, 0.0
+    return (max(us) - min(us), max(vs) - min(vs),
+            (max(us) + min(us)) / 2.0, (max(vs) + min(vs)) / 2.0)
+
+
 def _surface_finish(x, y, ra, machined=True, size=1.0):
     """
     ISO 1302 surface finish symbol: the open V, with a bar across it when
@@ -554,7 +719,9 @@ def _fit_for(value, index, tolerance=0.05):
 
 
 def _view_dimensions(name, measurement, circles, cell, scale, is_round,
-                     values=(), fit_index=None, runout=None):
+                     values=(), fit_index=None, runout=None,
+                     sectioned=False, front_width=None,
+                     projected_width=None):
     """
     Dimensions for one view, in page coordinates.
 
@@ -588,7 +755,28 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     # is a dimension that can disagree with itself.
     fit_index = fit_index or {}
 
-    if not (is_round and name == 'TopView'):
+    # Normally the axial view's overall width repeats the diameter the
+    # front view already gives. Not when the front view is a SECTION: a
+    # cut through a tooth gap is narrower than the tip circle, so the
+    # diameter has to come from this view instead.
+    # The axial view's width normally repeats the diameter the front
+    # view gives, so it is dropped. Only when the two really agree,
+    # though: a section cut through a tooth gap is narrower than the tip
+    # circle, and then this view is the only one carrying the diameter.
+    same_as_front = (front_width is not None
+                     and abs(front_width - width) < 0.01 * max(width, 1e-9))
+    duplicate = is_round and name == 'TopView' and same_as_front
+
+    # A section only spans a real diameter when the cut crosses the full
+    # silhouette. On a sprocket the plane lands in a tooth gap, so the
+    # section is 76.1 across on an 83.7 part - a number that is not any
+    # diameter of anything and must not be dimensioned as one. The tip
+    # circle is on the axial view and in the cutting data instead.
+    partial_cut = (sectioned and name == 'FrontView' and is_round
+                   and projected_width is not None
+                   and abs(projected_width - width) > 0.01 * max(width, 1e-9))
+
+    if not duplicate and not partial_cut:
         width_text = _format_dimension(width)
         overall_fit = _fit_for(width, fit_index) if is_round else None
         if is_round:
@@ -613,6 +801,29 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     # Circular runout of the working surfaces about the bore axis. A gear
     # cut perfectly but bored off centre still runs out, and ISO 2768 has
     # nothing to say about it - it needs its own control frame.
+    # A section has to say where it was cut, and the view it was cut
+    # from has to show the plane. Without both, a reader cannot tell
+    # which way round the section is looking.
+    if sectioned and name == 'FrontView':
+        pieces.append(_dim_text(middle_x, bottom + 11.5, 'ŘEZ A-A / SECTION A-A',
+                                anchor='middle'))
+    if sectioned and name == 'TopView':
+        span = max(half_w, half_h) * 1.15
+        pieces.append(
+            f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_CENTRE}" '
+            f'stroke-dasharray="{DASH_CENTRE}">'
+            f'<path d="M {middle_x - span:.2f},{middle_y:.2f} '
+            f'L {middle_x + span:.2f},{middle_y:.2f}" /></g>')
+        for side in (-1.0, 1.0):
+            tip_x = middle_x + side * span
+            pieces.append(_arrowhead(tip_x, middle_y + 4.0, 0, -1, size=2.6))
+            pieces.append(
+                f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">'
+                f'<path d="M {tip_x:.2f},{middle_y:.2f} '
+                f'L {tip_x:.2f},{middle_y + 4.0:.2f}" /></g>')
+            pieces.append(_dim_text(tip_x + side * 3.5, middle_y + 8.0, 'A',
+                                    anchor='middle'))
+
     if runout and name == 'TopView':
         pieces.append(_control_frame(
             middle_x + half_w * 0.30, bottom + 8.5,
@@ -909,7 +1120,8 @@ def _fit_scale(measurements, cells=None):
 def _svg_sheet(template_text, placed, lines, scale, scale_label,
                cells=None, table_rows=None, title=None, material='Steel',
                is_round=False, values=(), scales=None, fields=None,
-               fit_index=None, runout=None):
+               fit_index=None, runout=None, sectioned=False,
+               front_width=None, projected_width=None):
     """
     Drop the projected views and the annotation into the template.
 
@@ -937,7 +1149,8 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
         # Dimensions go on OUTSIDE that group, in page units, so the text
         # and arrowheads keep their size whatever the drawing scale is.
         dims = _view_dimensions(name, measurement, circles, cells[name],
-                                scale, is_round, values, fit_index, runout)
+                                scale, is_round, values, fit_index, runout,
+                                sectioned, front_width, projected_width)
         if dims:
             body.append(f'<g>{dims}</g>')
 
@@ -979,7 +1192,8 @@ def create_drawing(shape, part_type, params, output_dir,
                    material="Steel", thread_note=None, template=None,
                    close_document=True, table_rows=None, title=None,
                    drawn_by=None, approved_by='', company=None,
-                   revision='A', issue_date=None, fits=None, runout=None):
+                   revision='A', issue_date=None, fits=None, runout=None,
+                   section=False):
     """
     Build a drawing of 'shape' and write it out as SVG and DXF.
 
@@ -1037,6 +1251,14 @@ def create_drawing(shape, part_type, params, output_dir,
         # which it never did - so anything bigger than a bolt overlapped
         # its neighbour or ran off the sheet.
         measurements = {name: _measure(view) for name, view in views.items()}
+        projected = dict(measurements)
+
+        # A sectioned part measures its front view off the real cut face
+        # rather than off the outside silhouette.
+        section_faces = _cross_section(shape) if section else None
+        if section_faces:
+            measurements['FrontView'] = _section_measure(section_faces)
+
         cells = _layout_cells(measurements, with_table=bool(table_rows))
         scale, scale_label = _fit_scale(measurements, cells)
 
@@ -1074,6 +1296,14 @@ def create_drawing(shape, part_type, params, output_dir,
         circle_groups = {}
         for name, _ in directions:
             view = views[name]
+
+            if name == 'FrontView' and section_faces:
+                # Hatched cut face instead of the outside view. Nothing
+                # is hidden on a section, so no dashed lines here.
+                placed.append((name, _section_fragment(section_faces, scale),
+                               measurements[name], []))
+                continue
+
             visible = _restyle_visible(TechDraw.viewPartAsSvg(view))
 
             # Hidden edges have to be drawn by hand: viewPartAsSvg omits
@@ -1110,7 +1340,11 @@ def create_drawing(shape, part_type, params, output_dir,
         # that dimension needs the diameter symbol rather than a bare
         # number. Detected by the top view being as wide as it is tall
         # and the same width as the front view.
-        front_w = measurements['FrontView'][0]
+        # Judged on the PROJECTED front view, not the section. A cut
+        # through a tooth gap is narrower than the tip circle, so a
+        # sectioned sprocket would otherwise stop counting as round and
+        # its diameters would lose their symbol.
+        front_w = projected['FrontView'][0]
         top_w, top_h = measurements['TopView'][0], measurements['TopView'][1]
         is_round = (abs(top_w - top_h) < 0.05 * max(top_w, 1e-9)
                     and abs(top_w - front_w) < 0.05 * max(front_w, 1e-9))
@@ -1150,7 +1384,9 @@ def create_drawing(shape, part_type, params, output_dir,
                 material=material, is_round=is_round,
                 values=_parameter_values(params), scales=scales,
                 fields=fields, fit_index=_fit_index(params, fits),
-                runout=runout))
+                runout=runout, sectioned=bool(section_faces),
+                front_width=measurements['FrontView'][0],
+                projected_width=projected['FrontView'][0]))
 
         return {'svg': svg_path, 'dxf': dxf_path, 'scale': scale_label,
                 'fields': fields}

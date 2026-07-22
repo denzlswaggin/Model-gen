@@ -1549,7 +1549,7 @@ def _drawing_for(part_id, output):
         thread_note=note.format(**values) if note else None,
         table_rows=parts_catalog.load_hook(table)(values) if table else None,
         title=spec.get('label'), fits=spec.get('fits'),
-        runout=spec.get('runout'))
+        runout=spec.get('runout'), section=spec.get('section', False))
     with open(written['svg'], 'r', encoding='utf-8') as handle:
         svg = handle.read()
     return written, svg
@@ -1645,6 +1645,100 @@ def test_functional_surfaces_and_runout():
             for leftover in os.listdir(output):
                 os.remove(os.path.join(output, leftover))
             os.rmdir(output)
+
+
+def test_section_cuts_exactly_where_it_should():
+    """
+    The cut face is checked against closed-form area, because a section
+    that is merely plausible is worth nothing - the whole point of it is
+    that a machinist reads internal sizes off the hatching.
+
+    A default spur gear sections to two faces of 250 mm2. That is
+    (26 - 5) x 10 for the web out to the tip circle, plus (10 - 5) x 8
+    for the hub, on each side of the axis.
+    """
+    import lib_techdraw
+
+    spec = parts_catalog.get_part('spur_gear')
+    raw = [str(p['default']) for p in spec['params']]
+    args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+    gear = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+    faces = lib_techdraw._cross_section(gear)
+    if len(faces) != 2:
+        raise AssertionError(f"expected 2 cut faces either side of the axis, "
+                             f"got {len(faces)}")
+
+    web = (26.0 - 5.0) * 10.0
+    hub = (10.0 - 5.0) * 8.0
+    for face in faces:
+        close(face.Area, web + hub, tolerance=0.01, what='gear section area')
+
+    # And it really is planar - that is what makes the projection exact
+    # rather than an approximation.
+    for face in faces:
+        for vertex in face.Vertexes:
+            close(vertex.Y, 0.0, tolerance=1e-9, what='cut face out of plane')
+
+    # The bore is a boundary of the cut, not a hidden line: the section
+    # starts at radius 5, not at the axis.
+    inner = min(abs(face.BoundBox.XMin) for face in faces)
+    close(inner, 5.0, tolerance=0.01, what='bore edge of the section')
+
+
+def test_section_is_hatched_and_labelled():
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_section')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        written, svg = _drawing_for('spur_gear', output)
+        if 'SECTION A-A' not in svg:
+            raise AssertionError("a sectioned view must say where it was cut")
+
+        # Hatch lines: thin, and there have to be a good number of them.
+        hatch = svg.count(f'stroke-width="{lib_techdraw.WIDTH_THIN}"')
+        if hatch < 2:
+            raise AssertionError("the cut face is not hatched")
+        for kind in ('svg', 'dxf'):
+            os.remove(written[kind])
+
+        # A part with nothing inside it is not sectioned, and says so by
+        # having no section label at all.
+        written, svg = _drawing_for('hex_bolt', output)
+        if 'SECTION A-A' in svg:
+            raise AssertionError("a plain bolt should not be sectioned")
+        for kind in ('svg', 'dxf'):
+            os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def test_hatch_leaves_holes_empty():
+    """
+    Hatching uses the even-odd rule over every ring, so a bore punched
+    through a face comes out unhatched without being special-cased.
+    """
+    import lib_techdraw
+
+    # A square with a square hole: hatch may only appear in the ring.
+    outer = [(-10.0, -10.0), (10.0, -10.0), (10.0, 10.0), (-10.0, 10.0)]
+    hole = [(-3.0, -3.0), (3.0, -3.0), (3.0, 3.0), (-3.0, 3.0)]
+    lines = lib_techdraw._hatch_lines([(outer, [hole])], spacing=1.0)
+    if not lines:
+        raise AssertionError("nothing hatched at all")
+
+    for (x0, y0), (x1, y1) in lines:
+        for t in (0.25, 0.5, 0.75):
+            x = x0 + (x1 - x0) * t
+            y = y0 + (y1 - y0) * t
+            if -3.0 < x < 3.0 and -3.0 < y < 3.0:
+                raise AssertionError(
+                    f"hatch ran through the hole at {x:.2f},{y:.2f}")
 
 
 def test_views_fill_the_sheet():
@@ -1852,6 +1946,9 @@ GEOMETRY_TESTS = [
     test_washer_is_built_to_its_stated_diameters,
     test_dimensions_stay_on_the_sheet,
     test_views_fill_the_sheet,
+    test_section_cuts_exactly_where_it_should,
+    test_section_is_hatched_and_labelled,
+    test_hatch_leaves_holes_empty,
     test_mating_features_carry_their_fit,
     test_functional_surfaces_and_runout,
     test_title_block_is_filled_in,

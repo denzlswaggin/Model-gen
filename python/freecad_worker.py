@@ -59,6 +59,7 @@ if __name__ == '__main__':
                     title=spec.get('label'),
                     fits=spec.get('fits'),
                     runout=spec.get('runout'),
+                    section=spec.get('section', False),
                 )
                 # stderr, not stdout: LabVIEW reads stdout as the model
                 # path (main_generator returns it verbatim), so an extra
