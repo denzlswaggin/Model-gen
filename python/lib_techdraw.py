@@ -51,6 +51,21 @@ DEFAULT_PAGE = (297.0, 210.0)
 #
 # Front over top is FIRST ANGLE projection, which is the European
 # convention and matches the Czech title block on the template.
+# The front and top views share the left column, stacked. How the height
+# is split between them is worked out per part rather than fixed at half
+# each - see _layout_cells.
+LEFT_COLUMN = (24.0, 14.0, 136.0, 142.0)
+ISO_COLUMN = (164.0, 14.0, 119.0, 142.0)
+ROW_GAP = 4.0
+MIN_ROW = 26.0
+
+# Reserved along the left and bottom edge of every cell for that view's
+# dimensions. An absolute margin, not a percentage: a dimension line and
+# its text need about the same 11 mm whether the cell is 30 mm tall or
+# 110, so scaling the allowance with the cell just wastes the big ones.
+DIM_MARGIN = 11.0
+
+# Fallback only; the real cells come from _layout_cells per part.
 VIEW_CELLS = {
     'FrontView': (24.0, 14.0, 136.0, 70.0),
     'TopView': (24.0, 86.0, 136.0, 70.0),
@@ -61,15 +76,8 @@ VIEW_CELLS = {
 # conventionally carries its notes.
 NOTE_BLOCK = (24.0, 164.0, 139.0, 33.0)
 
-# Cells when the part carries a data table: the table takes the top of
-# the right column and the isometric moves below it.
-VIEW_CELLS_WITH_TABLE = dict(VIEW_CELLS, IsoView=(164.0, 92.0, 119.0, 64.0))
+# Where the cutting-data table sits when a part has one.
 TABLE_BOX = (196.0, 16.0, 87.0, 68.0)
-
-# Fraction of a cell the geometry may fill. Lower than it looks like it
-# needs to be, because the dimensions live in the margin around the
-# geometry and they need somewhere to go.
-CELL_FILL = 0.80
 
 # ISO 128 line widths, in millimetres. A drawing where everything is the
 # same weight reads as a picture; the hierarchy is what tells a reader
@@ -94,11 +102,21 @@ HIDDEN_EDGE_LIMIT = 80
 DIM_TEXT_SIZE = 3.0
 DIAMETER = '⌀'
 
-# Preferred drawing scales, largest first. Snapping to these means the
-# title block can state an honest ratio instead of "0.836:1".
+# Drawing scales, largest first, so the title block can state an honest
+# ratio instead of "0.836:1".
+#
+# ISO 5455's preferred series is 1, 2, 5 per decade, but it permits the
+# intermediates and they are worth having: with 1:2 and 1:5 as the only
+# neighbours, a part that just misses 1:2 drops to 1:5 and gets drawn at
+# forty per cent of the size that would have fitted. The intermediates
+# hold the loss to about twenty per cent.
 PREFERRED_SCALES = [
-    (100, 1), (50, 1), (20, 1), (10, 1), (5, 1), (2, 1), (1, 1),
-    (1, 2), (1, 5), (1, 10), (1, 20), (1, 50), (1, 100),
+    (10.0, '10:1'), (5.0, '5:1'), (4.0, '4:1'), (2.5, '2.5:1'),
+    (2.0, '2:1'), (1.5, '1.5:1'), (1.0, '1:1'),
+    (1 / 1.5, '1:1.5'), (0.5, '1:2'), (0.4, '1:2.5'), (1 / 3.0, '1:3'),
+    (0.25, '1:4'), (0.2, '1:5'), (1 / 7.5, '1:7.5'), (0.1, '1:10'),
+    (1 / 15.0, '1:15'), (0.05, '1:20'), (0.04, '1:25'), (0.02, '1:50'),
+    (0.01, '1:100'),
 ]
 
 
@@ -399,9 +417,7 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     if width <= 1e-6 or height <= 1e-6:
         return ''
 
-    cell_x, cell_y, cell_w, cell_h = cell
-    middle_x = cell_x + cell_w / 2.0
-    middle_y = cell_y + cell_h / 2.0
+    middle_x, middle_y = _area_centre(cell)
 
     half_w = width * scale / 2.0
     half_h = height * scale / 2.0
@@ -593,6 +609,67 @@ def _measure(view):
             (box.XMin + box.XMax) / 2.0, (box.YMin + box.YMax) / 2.0)
 
 
+def _drawing_area(cell):
+    """
+    The part of a cell the geometry may occupy, after reserving room
+    along the left and bottom edges for that view's dimensions.
+    """
+    x, y, width, height = cell
+    return (x + DIM_MARGIN, y, width - DIM_MARGIN, height - DIM_MARGIN)
+
+
+def _area_centre(cell):
+    x, y, width, height = _drawing_area(cell)
+    return x + width / 2.0, y + height / 2.0
+
+
+def _layout_cells(measurements, with_table=False):
+    """
+    Split the left column between the front and top views in proportion
+    to how tall each one actually is.
+
+    Fixed halves waste most of the sheet. A sprocket's top view is 84 mm
+    tall and its front view 22, so an even split squeezed the top view
+    into 70 mm - forcing 1:2 - while the front view left 48 mm empty
+    directly above it. A shaft is the same story the other way up.
+    Sharing the height in proportion lets both views reach the same
+    scale, and that scale is far larger.
+    """
+    column_x, column_y, column_w, column_h = LEFT_COLUMN
+    front_h = max(measurements.get('FrontView', (0, 0, 0, 0))[1], 1e-9)
+    top_h = max(measurements.get('TopView', (0, 0, 0, 0))[1], 1e-9)
+
+    available = column_h - ROW_GAP
+
+    # Split so both views end up at the SAME usable height per unit of
+    # geometry. Each row loses a fixed DIM_MARGIN to its dimensions, so
+    # dividing the raw height in proportion does not do it - the margin
+    # is a far bigger bite out of the short row. Solving
+    #   (front - M) / h_front == (top - M) / h_top,  front + top == A
+    # gives the split below, and both views then reach the same scale.
+    usable_total = available - 2 * DIM_MARGIN
+    if usable_total > 0:
+        per_unit = usable_total / (front_h + top_h)
+        share = DIM_MARGIN + per_unit * front_h
+    else:
+        share = available / 2.0
+
+    # Neither row may collapse: even a very flat view needs somewhere to
+    # put its own dimensions.
+    share = max(MIN_ROW, min(available - MIN_ROW, share))
+
+    iso = ISO_COLUMN
+    if with_table:
+        iso = (ISO_COLUMN[0], 92.0, ISO_COLUMN[2], 64.0)
+
+    return {
+        'FrontView': (column_x, column_y, column_w, share),
+        'TopView': (column_x, column_y + share + ROW_GAP,
+                    column_w, available - share),
+        'IsoView': iso,
+    }
+
+
 def _fit_scale(measurements, cells=None):
     """
     Largest preferred scale at which every view still fits its cell.
@@ -604,24 +681,30 @@ def _fit_scale(measurements, cells=None):
     cells = cells or VIEW_CELLS
     limit = None
     for name, (width, height, _, _) in measurements.items():
-        cell_x, cell_y, cell_w, cell_h = cells[name]
+        # The isometric is pictorial and carries no dimensions, so it is
+        # given its own scale rather than being allowed to shrink the
+        # views somebody actually measures off. On a part with a cutting
+        # data table the iso cell is small, and it was holding the gear
+        # to 1:1 when its orthographic views had room for 1.5:1.
+        if name == 'IsoView':
+            continue
+        _, _, usable_w, usable_h = _drawing_area(cells[name])
         if width > 1e-9:
-            limit = min(limit or 1e9, cell_w * CELL_FILL / width)
+            limit = min(limit if limit is not None else 1e9, usable_w / width)
         if height > 1e-9:
-            limit = min(limit or 1e9, cell_h * CELL_FILL / height)
+            limit = min(limit if limit is not None else 1e9, usable_h / height)
     if limit is None:
         return 1.0, '1:1'
 
-    for numerator, denominator in PREFERRED_SCALES:
-        value = numerator / denominator
+    for value, label in PREFERRED_SCALES:
         if value <= limit:
-            return value, f"{numerator}:{denominator}"
+            return value, label
     return limit, f"1:{round(1 / limit)}"
 
 
 def _svg_sheet(template_text, placed, lines, scale, scale_label,
                cells=None, table_rows=None, title=None, material='Steel',
-               is_round=False, values=()):
+               is_round=False, values=(), scales=None):
     """
     Drop the projected views and the annotation into the template.
 
@@ -637,14 +720,13 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
         circles = entry[3] if len(entry) > 3 else {}
         _, _, centre_x, centre_y = measurement
 
-        cell_x, cell_y, cell_w, cell_h = cells[name]
-        middle_x = cell_x + cell_w / 2.0
-        middle_y = cell_y + cell_h / 2.0
-        offset_x = middle_x - centre_x * scale
-        offset_y = middle_y + centre_y * scale
+        view_scale = scales.get(name, scale) if scales else scale
+        middle_x, middle_y = _area_centre(cells[name])
+        offset_x = middle_x - centre_x * view_scale
+        offset_y = middle_y + centre_y * view_scale
         body.append(
             f'<g transform="translate({offset_x:.4f},{offset_y:.4f}) '
-            f'scale({scale:.6f},{-scale:.6f})">{fragment}</g>'
+            f'scale({view_scale:.6f},{-view_scale:.6f})">{fragment}</g>'
         )
 
         # Dimensions go on OUTSIDE that group, in page units, so the text
@@ -770,9 +852,19 @@ def create_drawing(shape, part_type, params, output_dir,
         # fixed coordinates and trusted view.Scale to make them fit,
         # which it never did - so anything bigger than a bolt overlapped
         # its neighbour or ran off the sheet.
-        cells = VIEW_CELLS_WITH_TABLE if table_rows else VIEW_CELLS
         measurements = {name: _measure(view) for name, view in views.items()}
+        cells = _layout_cells(measurements, with_table=bool(table_rows))
         scale, scale_label = _fit_scale(measurements, cells)
+
+        # Isometric fits its own cell, but never larger than the views it
+        # illustrates - a pictorial drawn bigger than the dimensioned
+        # views reads as the more important of the two.
+        iso_w, iso_h, _, _ = measurements['IsoView']
+        _, _, iso_room_w, iso_room_h = _drawing_area(cells['IsoView'])
+        iso_scale = scale
+        if iso_w > 1e-9 and iso_h > 1e-9:
+            iso_scale = min(scale, iso_room_w / iso_w, iso_room_h / iso_h)
+        scales = {'IsoView': iso_scale}
 
         # Set X/Y/Scale too. They do nothing for these exports, but they
         # are what makes the page look right if the .FCStd is ever opened
@@ -850,7 +942,7 @@ def create_drawing(shape, part_type, params, output_dir,
                 template_text, placed, lines, scale, scale_label,
                 cells=cells, table_rows=table_rows, title=title,
                 material=material, is_round=is_round,
-                values=_parameter_values(params)))
+                values=_parameter_values(params), scales=scales))
 
         return {'svg': svg_path, 'dxf': dxf_path, 'scale': scale_label}
     finally:

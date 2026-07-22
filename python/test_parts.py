@@ -1108,14 +1108,33 @@ def _svg_view_bounds(svg):
         points = []
 
         for data in re.findall(r'd="([^"]*)"', fragment):
-            numbers = re.findall(r'-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?', data)
-            letters = re.findall(r'[A-Za-z]', data)
-            # Endpoints are enough: TechDraw tessellates, so consecutive
-            # points bound the curve closely.
-            if 'A' in letters:
-                continue
-            values = [float(n) for n in numbers]
-            points.extend(zip(values[0::2], values[1::2]))
+            # Walk the commands rather than pairing every number blindly:
+            # an arc is "rx ry rot large sweep x y" and only the last two
+            # are a coordinate. Skipping arc paths altogether - the first
+            # version of this - measures a sprocket as almost nothing,
+            # because its teeth are arcs from end to end.
+            tokens = re.findall(
+                r'[MmLlCcAaZzHhVv]|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?', data)
+            command, index = None, 0
+            while index < len(tokens):
+                token = tokens[index]
+                if token.isalpha():
+                    command, index = token, index + 1
+                    continue
+                if command in ('M', 'm', 'L', 'l'):
+                    points.append((float(tokens[index]), float(tokens[index + 1])))
+                    index += 2
+                elif command in ('C', 'c'):
+                    for step in range(3):
+                        points.append((float(tokens[index + 2 * step]),
+                                       float(tokens[index + 2 * step + 1])))
+                    index += 6
+                elif command in ('A', 'a'):
+                    points.append((float(tokens[index + 5]),
+                                   float(tokens[index + 6])))
+                    index += 7
+                else:
+                    index += 1
 
         for cx, cy, radius in re.findall(
                 r'<circle cx\s*="([-\d.eE+]+)" cy\s*="([-\d.eE+]+)" '
@@ -1437,6 +1456,54 @@ def test_dimensions_stay_on_the_sheet():
             os.rmdir(output)
 
 
+def test_views_fill_the_sheet():
+    """
+    The views have to actually use the paper.
+
+    Fixed half-and-half cells wasted most of it. A sprocket's top view is
+    84 mm tall and its front view 22, so an even split squeezed the top
+    view - forcing 1:2 - while the front view left 48 mm empty right
+    above it. A shaft had the same problem upside down. Every part came
+    out drawn at roughly half the size that would have fitted.
+
+    Asserted as a fraction of the available height rather than as a
+    scale, so it keeps meaning something if the cells are ever retuned.
+    """
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_fill')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        for part_id in ('sprocket', 'stepped_shaft', 'flange', 'spur_gear'):
+            spec = parts_catalog.get_part(part_id)
+            raw = [str(p['default']) for p in spec['params']]
+            args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            written = lib_techdraw.create_drawing(shape, part_id, values, output)
+
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                bounds = _svg_view_bounds(handle.read())
+
+            # Front and top together should cover most of the column they
+            # share, rather than sitting in the middle of it.
+            front, top = bounds[0], bounds[1]
+            covered = (front[3] - front[2]) + (top[3] - top[2])
+            available = lib_techdraw.LEFT_COLUMN[3]
+            if covered < 0.5 * available:
+                raise AssertionError(
+                    f"{part_id}: the two views cover only {covered:.0f} mm of "
+                    f"{available:.0f} mm - the sheet is mostly empty")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
 def test_drawing_can_be_switched_off():
     """LabVIEW needs to be able to skip the drawing - it costs seconds."""
     import labview_api
@@ -1592,6 +1659,7 @@ GEOMETRY_TESTS = [
     test_dimensions_are_the_controlling_ones,
     test_washer_is_built_to_its_stated_diameters,
     test_dimensions_stay_on_the_sheet,
+    test_views_fill_the_sheet,
     test_every_drawing_part_actually_draws,
     test_every_part_builds,
 ]
