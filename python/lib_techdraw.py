@@ -32,12 +32,15 @@ title block and the parameter table on the sheet.
 """
 
 import math
+import datetime
 import os
 import re
 
 import FreeCAD
 import Part
 import TechDraw
+
+import standards
 
 # The template is A4 landscape, 297 x 210, and the SVG viewBox is in
 # millimetres, so page coordinates and template coordinates are the same
@@ -54,8 +57,8 @@ DEFAULT_PAGE = (297.0, 210.0)
 # The front and top views share the left column, stacked. How the height
 # is split between them is worked out per part rather than fixed at half
 # each - see _layout_cells.
-LEFT_COLUMN = (24.0, 14.0, 136.0, 142.0)
-ISO_COLUMN = (164.0, 14.0, 119.0, 142.0)
+LEFT_COLUMN = (24.0, 14.0, 136.0, 138.0)
+ISO_COLUMN = (164.0, 14.0, 119.0, 138.0)
 ROW_GAP = 4.0
 MIN_ROW = 26.0
 
@@ -74,10 +77,10 @@ VIEW_CELLS = {
 
 # Free strip to the LEFT of the title block, which is where a drawing
 # conventionally carries its notes.
-NOTE_BLOCK = (24.0, 164.0, 139.0, 33.0)
+NOTE_BLOCK = (26.0, 177.0, 78.0, 21.0)
 
 # Where the cutting-data table sits when a part has one.
-TABLE_BOX = (196.0, 16.0, 87.0, 68.0)
+TABLE_BOX = (196.0, 16.0, 87.0, 66.0)
 
 # ISO 128 line widths, in millimetres. A drawing where everything is the
 # same weight reads as a picture; the hierarchy is what tells a reader
@@ -118,6 +121,48 @@ PREFERRED_SCALES = [
     (1 / 15.0, '1:15'), (0.05, '1:20'), (0.04, '1:25'), (0.02, '1:50'),
     (0.01, '1:100'),
 ]
+
+
+# Who the drawings say they came from. Change these two.
+DEFAULT_COMPANY = 'Model-gen'
+DEFAULT_DRAWN_BY = 'Daniel'
+
+# Fields the template may ask for. A placeholder with no value is blanked
+# rather than left showing its own name - a sheet reading "{{MASS}}" is
+# worse than one with an empty mass box.
+TITLE_BLOCK_FIELDS = (
+    'TITLE', 'DRAWING_NO', 'DRAWN_BY', 'DATE', 'APPROVED_BY',
+    'APPROVED_DATE', 'MATERIAL', 'MASS', 'SCALE', 'SHEET', 'COMPANY',
+    'FORMAT', 'REV', 'TOLERANCE',
+)
+
+GENERAL_TOLERANCE = 'ISO 2768-mK'
+
+
+def _drawing_number(part_type):
+    """
+    A drawing number from the part id: SPUR-GEAR, STEPPED-SHAFT.
+
+    Deliberately derived rather than counted. A sequential number would
+    need state kept between runs, and two people generating the same part
+    would get different numbers for the same drawing.
+    """
+    return str(part_type).upper().replace('_', '-')
+
+
+def _fill_template(template_text, values):
+    """
+    Substitute every {{PLACEHOLDER}} in the template.
+
+    Replaces the old approach of string-matching the literal text that
+    happened to be in the template - looking for '>1:1<' to find the
+    scale field worked only until somebody edited the template, and it
+    silently did nothing when they did.
+    """
+    def replace(match):
+        return _escape(values.get(match.group(1), ''))
+
+    return re.sub(r'\{\{([A-Z_]+)\}\}', replace, template_text)
 
 
 def _default_template():
@@ -660,7 +705,7 @@ def _layout_cells(measurements, with_table=False):
 
     iso = ISO_COLUMN
     if with_table:
-        iso = (ISO_COLUMN[0], 92.0, ISO_COLUMN[2], 64.0)
+        iso = (ISO_COLUMN[0], 90.0, ISO_COLUMN[2], 62.0)
 
     return {
         'FrontView': (column_x, column_y, column_w, share),
@@ -704,7 +749,7 @@ def _fit_scale(measurements, cells=None):
 
 def _svg_sheet(template_text, placed, lines, scale, scale_label,
                cells=None, table_rows=None, title=None, material='Steel',
-               is_round=False, values=(), scales=None):
+               is_round=False, values=(), scales=None, fields=None):
     """
     Drop the projected views and the annotation into the template.
 
@@ -757,35 +802,7 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
     if table_rows:
         body.append(_data_table(table_rows, TABLE_BOX))
 
-    # Projection symbol, just left of the title block. Without it the
-    # sheet never says which side each view belongs on.
-    body.append(_projection_symbol(120.0, 172.0, 0.9))
-    body.append(
-        f'<text x="120" y="182" font-family="Arial" font-size="2.6" '
-        f'fill="#000000">FIRST ANGLE PROJECTION</text>')
-
-    # General tolerance. Every dimension without its own tolerance falls
-    # under this note, so a drawing that omits it is not manufacturable.
-    body.append(
-        f'<text x="120" y="192" font-family="Arial" font-size="2.8" '
-        f'fill="#000000">Untoleranced: ISO 2768-mK</text>')
-    body.append(
-        f'<text x="120" y="196" font-family="Arial" font-size="2.6" '
-        f'fill="#000000">Dimensions in mm</text>')
-
-    # The template hardcodes 1:1 in its Měřítko field, which stops being
-    # true the moment anything is scaled to fit, and names the project
-    # that produced it rather than the part on the sheet.
-    sheet = template_text.replace('>1:1<', f'>{_escape(scale_label)}<', 1)
-    if title:
-        sheet = sheet.replace(
-            '>Generátor Lícovaných Šroubů<',
-            f'>{_escape(title)}<', 1)
-    sheet = sheet.replace(
-        '<text x="169" y="195"',
-        f'<text x="169" y="171" font-family="Arial" font-size="3" '
-        f'fill="#000000">Materiál: {_escape(material)}</text>'
-        f'<text x="169" y="195"', 1)
+    sheet = _fill_template(template_text, fields or {})
 
     insert_at = sheet.rfind('</svg>')
     if insert_at < 0:
@@ -795,7 +812,9 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
 
 def create_drawing(shape, part_type, params, output_dir,
                    material="Steel", thread_note=None, template=None,
-                   close_document=True, table_rows=None, title=None):
+                   close_document=True, table_rows=None, title=None,
+                   drawn_by=None, approved_by='', company=None,
+                   revision='A', issue_date=None):
     """
     Build a drawing of 'shape' and write it out as SVG and DXF.
 
@@ -934,6 +953,28 @@ def create_drawing(shape, part_type, params, output_dir,
         notes = [f"{name}: hidden detail omitted ({count} edges), "
                  f"section required"
                  for name, count in omitted.items()]
+        # Title block. The date is the day the sheet was issued, which
+        # is what a drawing is supposed to carry - the old template had
+        # one baked in and every sheet claimed the same one. Mass comes
+        # off the solid's own volume and the material's density.
+        issued = issue_date or datetime.date.today().strftime('%d.%m.%Y')
+        fields = {
+            'TITLE': title or part_type,
+            'DRAWING_NO': _drawing_number(part_type),
+            'DRAWN_BY': DEFAULT_DRAWN_BY if drawn_by is None else drawn_by,
+            'DATE': issued,
+            'APPROVED_BY': approved_by,
+            'APPROVED_DATE': issued if approved_by else '',
+            'MATERIAL': material,
+            'MASS': standards.format_mass(shape.Volume, material),
+            'SCALE': scale_label,
+            'SHEET': '1 / 1',
+            'COMPANY': DEFAULT_COMPANY if company is None else company,
+            'FORMAT': 'A4',
+            'REV': revision,
+            'TOLERANCE': GENERAL_TOLERANCE,
+        }
+
         lines = _parameter_lines(part_type, params, material, thread_note,
                                  scale_label=scale_label, notes=notes,
                                  include_params=not table_rows)
@@ -942,9 +983,11 @@ def create_drawing(shape, part_type, params, output_dir,
                 template_text, placed, lines, scale, scale_label,
                 cells=cells, table_rows=table_rows, title=title,
                 material=material, is_round=is_round,
-                values=_parameter_values(params), scales=scales))
+                values=_parameter_values(params), scales=scales,
+                fields=fields))
 
-        return {'svg': svg_path, 'dxf': dxf_path, 'scale': scale_label}
+        return {'svg': svg_path, 'dxf': dxf_path, 'scale': scale_label,
+                'fields': fields}
     finally:
         if close_document:
             FreeCAD.closeDocument(doc.Name)

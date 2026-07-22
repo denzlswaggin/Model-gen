@@ -889,6 +889,60 @@ def pulley_drawing_data(values):
     ]
 
 
+# --------------------------------------------------------------------------
+# Material densities, g/cm3
+#
+# ISO 7200 lists mass as a title block field, and it is genuinely useful:
+# it is the first thing anybody checks a drawing against when the part
+# arrives. The volume comes from the solid, so the only thing missing is
+# a density.
+# --------------------------------------------------------------------------
+MATERIAL_DENSITY = {
+    'Steel': 7.85,
+    'Stainless steel': 7.90,
+    'Cast iron': 7.20,
+    'Aluminium': 2.70,
+    'Brass': 8.50,
+    'Bronze': 8.80,
+    'Copper': 8.96,
+    'Titanium': 4.51,
+    'PA6 (nylon)': 1.14,
+    'POM': 1.41,
+    'PTFE': 2.20,
+    'ABS': 1.05,
+    'PLA': 1.24,
+}
+
+MATERIALS = list(MATERIAL_DENSITY)
+
+
+def mass_of(volume_mm3, material='Steel'):
+    """
+    Mass in kilograms for a solid of this volume in the given material.
+
+    Returns None for an unknown material rather than guessing a density -
+    a wrong mass on a drawing is worse than a blank field, because
+    somebody will weigh the part against it.
+    """
+    density = MATERIAL_DENSITY.get(material)
+    if density is None or volume_mm3 <= 0:
+        return None
+    # mm3 -> cm3 is /1000, g -> kg is /1000.
+    return volume_mm3 * density / 1.0e6
+
+
+def format_mass(volume_mm3, material='Steel'):
+    """Mass as it should read in a title block, with its unit."""
+    kilograms = mass_of(volume_mm3, material)
+    if kilograms is None:
+        return '-'
+    if kilograms < 0.001:
+        return f"{kilograms * 1.0e6:.0f} mg"
+    if kilograms < 1.0:
+        return f"{kilograms * 1000.0:.1f} g"
+    return f"{kilograms:.2f} kg"
+
+
 MAX_SHAFT_STEPS = 5
 
 

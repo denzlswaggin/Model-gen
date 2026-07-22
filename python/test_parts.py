@@ -1245,11 +1245,13 @@ def test_drawing_carries_its_standards_annotation():
             svg = handle.read()
 
         required = {
-            'projection symbol': 'FIRST ANGLE',
+            'projection field': 'Projection',
             'general tolerance': 'ISO 2768',
             'units note': 'Dimensions in mm',
             'cutting data table': 'CUTTING DATA',
-            'material in title block': 'Materi',
+            'material field': 'Material',
+            'mass field': 'Mass',
+            'drawing number field': 'Drawing no.',
             'centre lines': lib_techdraw.DASH_CENTRE,
         }
         for what, needle in required.items():
@@ -1257,12 +1259,12 @@ def test_drawing_carries_its_standards_annotation():
                 raise AssertionError(f"drawing is missing its {what}")
 
         # The title block must name the PART, not the project that made
-        # it - the template ships with one project name baked in and it
-        # was appearing on every sheet, sprockets included.
+        # it - the old template had one project name baked in and it
+        # appeared on every sheet, sprockets included.
         if spec['label'] not in svg:
             raise AssertionError("title block does not name the part")
-        if 'Generátor Lícovaných Šroubů' in svg:
-            raise AssertionError("title block still shows the template default")
+        if 'Generátor' in svg:
+            raise AssertionError("title block still shows a hardcoded project")
 
         # Cutting data has to be the real numbers, not placeholders.
         if 'Module m' not in svg or '>2<' not in svg:
@@ -1456,6 +1458,83 @@ def test_dimensions_stay_on_the_sheet():
             os.rmdir(output)
 
 
+def test_title_block_is_filled_in():
+    """
+    Every title block field must carry a real value, and none may be
+    left showing its own placeholder.
+
+    The old template had the date, the author and the project name baked
+    into it, so every sheet claimed to be drawn by the same person on
+    16.07.2026 for a project called "Generátor Lícovaných Šroubů" -
+    including the sprockets.
+    """
+    import lib_techdraw
+    import datetime
+
+    output = os.path.join(_HERE, '_test_title')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        spec = parts_catalog.get_part('sprocket')
+        raw = [str(p['default']) for p in spec['params']]
+        args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+        shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+        written = lib_techdraw.create_drawing(
+            shape, 'sprocket', values, output, material='Aluminium',
+            title=spec['label'])
+
+        with open(written['svg'], 'r', encoding='utf-8') as handle:
+            svg = handle.read()
+
+        # Nothing may be left as a raw placeholder.
+        import re
+        leftover = re.findall(r'\{\{[A-Z_]+\}\}', svg)
+        if leftover:
+            raise AssertionError(f"unfilled placeholders on the sheet: {leftover}")
+
+        fields = written['fields']
+        if fields['DATE'] != datetime.date.today().strftime('%d.%m.%Y'):
+            raise AssertionError(
+                f"date is {fields['DATE']}, not today - a drawing carries "
+                f"the day it was issued")
+        if fields['TITLE'] != spec['label']:
+            raise AssertionError("title block does not name the part")
+        if fields['DRAWING_NO'] != 'SPROCKET':
+            raise AssertionError(f"drawing number is {fields['DRAWING_NO']}")
+        if fields['MATERIAL'] != 'Aluminium':
+            raise AssertionError("material field ignored the material given")
+
+        # Mass must follow the material, not be a constant.
+        aluminium = standards.mass_of(shape.Volume, 'Aluminium')
+        steel = standards.mass_of(shape.Volume, 'Steel')
+        if not aluminium < steel:
+            raise AssertionError("mass does not depend on the material")
+        close(aluminium, shape.Volume * 2.70 / 1.0e6, tolerance=1e-9,
+              what='aluminium mass')
+
+        for key in ('SCALE', 'SHEET', 'COMPANY', 'FORMAT', 'REV', 'TOLERANCE'):
+            if not str(fields.get(key, '')).strip():
+                raise AssertionError(f"title block field {key} is empty")
+
+        for kind in ('svg', 'dxf'):
+            os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover_file in os.listdir(output):
+                os.remove(os.path.join(output, leftover_file))
+            os.rmdir(output)
+
+
+def test_mass_needs_a_known_material():
+    """A wrong mass is worse than a blank one - somebody will weigh the part."""
+    if standards.mass_of(1000.0, 'Unobtainium') is not None:
+        raise AssertionError("an unknown material got a guessed density")
+    if standards.format_mass(1000.0, 'Unobtainium') != '-':
+        raise AssertionError("an unknown material should leave the field blank")
+    close(standards.mass_of(1.0e6, 'Steel'), 7.85, tolerance=1e-9,
+          what='1 litre of steel in kg')
+
+
 def test_views_fill_the_sheet():
     """
     The views have to actually use the paper.
@@ -1624,6 +1703,7 @@ CATALOG_TESTS = [
     test_sprocket_flank_radius_barely_moves_with_tooth_count,
     test_sprocket_derive_hook_catches_it_first,
     test_drawing_can_be_switched_off,
+    test_mass_needs_a_known_material,
 ]
 
 GEOMETRY_TESTS = [
@@ -1660,6 +1740,7 @@ GEOMETRY_TESTS = [
     test_washer_is_built_to_its_stated_diameters,
     test_dimensions_stay_on_the_sheet,
     test_views_fill_the_sheet,
+    test_title_block_is_filled_in,
     test_every_drawing_part_actually_draws,
     test_every_part_builds,
 ]

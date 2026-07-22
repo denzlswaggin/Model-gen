@@ -295,3 +295,30 @@ Open button can just test for empty and grey itself out.
 The paths are where the files *will* be written - generate the part
 first. They are not returned from `generate_model` because its stdout is
 reserved for the model path, which LabVIEW receives verbatim.
+
+### Title block
+
+`python/moje_sablona.svg` is the sheet template. Its title block follows
+ISO 7200 and every field is a `{{PLACEHOLDER}}` filled in at generation
+time - title, drawing number, drawn by, date, material, mass, scale,
+sheet, owner, format and revision. A placeholder with no value is
+blanked, never left showing its own name.
+
+To change what the drawings say about you, edit the two constants at the
+top of `python/lib_techdraw.py`:
+
+```python
+DEFAULT_COMPANY  = 'Model-gen'
+DEFAULT_DRAWN_BY = 'Daniel'
+```
+
+`create_drawing` also takes `drawn_by`, `approved_by`, `company`,
+`revision` and `issue_date` per call if you need to override them.
+
+The date is the day the sheet is generated. Mass is computed from the
+solid's own volume and the material's density (`standards.MATERIAL_DENSITY`),
+so it follows both the geometry and the material - an unknown material
+leaves the field blank rather than guessing.
+
+To add a field: put a `{{NEW_FIELD}}` in the template and add the key to
+`TITLE_BLOCK_FIELDS`. Nothing else needs changing.

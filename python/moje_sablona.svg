@@ -1,30 +1,94 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!--
+  A4 landscape drawing sheet, 297 x 210 mm, title block to ISO 7200.
+
+  Every {{PLACEHOLDER}} is filled in by lib_techdraw._fill_template at
+  generation time. Any placeholder it has no value for is blanked, never
+  left showing its own name. Add a field by adding a cell here and a key
+  to TITLE_BLOCK_FIELDS - nothing else needs to change.
+
+  Coordinates are millimetres, matching the viewBox, so a position here
+  is the same number as a position on the sheet.
+
+    frame          20,10  to  287,200
+    drawing area   24,14  to  283,152     (views live here)
+    notes          24,156 to  104,199
+    title block   107,155 to  287,200
+-->
 <svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">
-  <!-- Pozadí (papír) -->
+
+  <!-- Paper -->
   <rect width="297" height="210" fill="#ffffff"/>
-  
-  <!-- Vnější rámeček výkresu (okraje: vlevo 20, nahoře/dole/vpravo 10) -->
+
+  <!-- Drawing frame. Wider margin on the left is the filing edge. -->
   <rect x="20" y="10" width="267" height="190" fill="none" stroke="#000000" stroke-width="0.7"/>
-  
-  <!-- Hlavní obrys rohového štítku (vpravo dole) -->
-  <rect x="167" y="160" width="120" height="40" fill="none" stroke="#000000" stroke-width="0.7"/>
-  
-  <!-- Vnitřní linky rohového štítku -->
-  <line x1="167" y1="175" x2="287" y2="175" stroke="#000000" stroke-width="0.35"/>
-  <line x1="167" y1="190" x2="287" y2="190" stroke="#000000" stroke-width="0.35"/>
-  <line x1="227" y1="175" x2="227" y2="200" stroke="#000000" stroke-width="0.35"/>
 
-  <!-- Statické texty (popisky polí) -->
-  <text x="169" y="165" font-family="Arial" font-size="3" fill="#000000">Projekt:</text>
-  <text x="169" y="180" font-family="Arial" font-size="3" fill="#000000">Autor:</text>
-  <text x="229" y="180" font-family="Arial" font-size="3" fill="#000000">Datum:</text>
-  <text x="169" y="195" font-family="Arial" font-size="3" fill="#000000">Měřítko:</text>
-  <text x="229" y="195" font-family="Arial" font-size="3" fill="#000000">List:</text>
+  <!-- ==================== TITLE BLOCK ==================== -->
+  <g stroke="#000000" fill="none">
+    <rect x="107" y="155" width="180" height="45" stroke-width="0.7"/>
+    <!-- Row separators -->
+    <line x1="107" y1="167" x2="287" y2="167" stroke-width="0.35"/>
+    <line x1="107" y1="178" x2="287" y2="178" stroke-width="0.35"/>
+    <line x1="107" y1="189" x2="287" y2="189" stroke-width="0.35"/>
+    <!-- Column separators, row 1 -->
+    <line x1="242" y1="155" x2="242" y2="200" stroke-width="0.35"/>
+    <!-- Column separators, rows 2 and 3 -->
+    <line x1="152" y1="167" x2="152" y2="189" stroke-width="0.35"/>
+    <line x1="197" y1="167" x2="197" y2="200" stroke-width="0.35"/>
+  </g>
 
-  <!-- Dynamické texty (zde se pak mohou propisovat data z Pythonu) -->
-  <text x="185" y="171" font-family="Arial" font-size="5" fill="#000000">Generátor Lícovaných Šroubů</text>
-  <text x="185" y="186" font-family="Arial" font-size="4" fill="#000000">Daniel</text>
-  <text x="245" y="186" font-family="Arial" font-size="4" fill="#000000">16.07.2026</text>
-  <text x="195" y="198" font-family="Arial" font-size="4" fill="#000000">1:1</text>
-  <text x="255" y="198" font-family="Arial" font-size="4" fill="#000000">1 / 1</text>
+  <!-- Row 1: title and drawing number -->
+  <text x="109" y="158.6" font-family="Arial" font-size="2.2" fill="#666666">Název / Title</text>
+  <text x="174" y="165" font-family="Arial" font-size="5" font-weight="bold" fill="#000000" text-anchor="middle">{{TITLE}}</text>
+  <text x="244" y="158.6" font-family="Arial" font-size="2.2" fill="#666666">Číslo výkresu / Drawing no.</text>
+  <text x="264" y="165" font-family="Arial" font-size="3.6" fill="#000000" text-anchor="middle">{{DRAWING_NO}}</text>
+
+  <!-- Row 2 -->
+  <text x="109" y="170.4" font-family="Arial" font-size="2.2" fill="#666666">Kreslil / Drawn by</text>
+  <text x="129.5" y="176" font-family="Arial" font-size="3.2" fill="#000000" text-anchor="middle">{{DRAWN_BY}}</text>
+  <text x="154" y="170.4" font-family="Arial" font-size="2.2" fill="#666666">Datum / Date</text>
+  <text x="174.5" y="176" font-family="Arial" font-size="3.2" fill="#000000" text-anchor="middle">{{DATE}}</text>
+  <text x="199" y="170.4" font-family="Arial" font-size="2.2" fill="#666666">Materiál / Material</text>
+  <text x="219.5" y="176" font-family="Arial" font-size="3.2" fill="#000000" text-anchor="middle">{{MATERIAL}}</text>
+  <text x="244" y="170.4" font-family="Arial" font-size="2.2" fill="#666666">Hmotnost / Mass</text>
+  <text x="264" y="176" font-family="Arial" font-size="3.2" fill="#000000" text-anchor="middle">{{MASS}}</text>
+
+  <!-- Row 3 -->
+  <text x="109" y="181.4" font-family="Arial" font-size="2.2" fill="#666666">Schválil / Approved</text>
+  <text x="129.5" y="187" font-family="Arial" font-size="3.2" fill="#000000" text-anchor="middle">{{APPROVED_BY}}</text>
+  <text x="154" y="181.4" font-family="Arial" font-size="2.2" fill="#666666">Datum / Date</text>
+  <text x="174.5" y="187" font-family="Arial" font-size="3.2" fill="#000000" text-anchor="middle">{{APPROVED_DATE}}</text>
+  <text x="199" y="181.4" font-family="Arial" font-size="2.2" fill="#666666">Měřítko / Scale</text>
+  <text x="219.5" y="187" font-family="Arial" font-size="3.6" fill="#000000" text-anchor="middle">{{SCALE}}</text>
+  <text x="244" y="181.4" font-family="Arial" font-size="2.2" fill="#666666">List / Sheet</text>
+  <text x="264" y="187" font-family="Arial" font-size="3.2" fill="#000000" text-anchor="middle">{{SHEET}}</text>
+
+  <!-- Row 4: owner, projection method, format and revision -->
+  <text x="109" y="192.4" font-family="Arial" font-size="2.2" fill="#666666">Vlastník / Owner</text>
+  <text x="152" y="197.6" font-family="Arial" font-size="3.4" fill="#000000" text-anchor="middle">{{COMPANY}}</text>
+
+  <text x="199" y="192.4" font-family="Arial" font-size="2.2" fill="#666666">Promítání / Projection</text>
+  <!-- First-angle symbol: the truncated cone, seen end-on and in section -->
+  <g transform="translate(203,196.5)" fill="none" stroke="#000000" stroke-width="0.25">
+    <circle cx="4" cy="0" r="1.3"/>
+    <circle cx="4" cy="0" r="2.4"/>
+    <path d="M 11,-2.4 L 17,-1.3 M 11,2.4 L 17,1.3 M 11,-2.4 L 11,2.4 M 17,-1.3 L 17,1.3"/>
+    <path d="M 0,0 L 20,0" stroke-dasharray="3,0.8,0.5,0.8"/>
+  </g>
+
+  <text x="244" y="192.4" font-family="Arial" font-size="2.2" fill="#666666">Formát / Size</text>
+  <text x="253" y="197.6" font-family="Arial" font-size="3.2" fill="#000000" text-anchor="middle">{{FORMAT}}</text>
+  <text x="268" y="192.4" font-family="Arial" font-size="2.2" fill="#666666">Rev.</text>
+  <text x="277" y="197.6" font-family="Arial" font-size="3.2" fill="#000000" text-anchor="middle">{{REV}}</text>
+
+  <!-- ==================== NOTES ==================== -->
+  <g stroke="#000000" fill="none">
+    <rect x="24" y="155" width="80" height="45" stroke-width="0.35"/>
+    <line x1="24" y1="162" x2="104" y2="162" stroke-width="0.35"/>
+  </g>
+  <text x="26" y="160" font-family="Arial" font-size="2.6" font-weight="bold" fill="#000000">POZNÁMKY / NOTES</text>
+  <text x="26" y="166" font-family="Arial" font-size="2.5" fill="#000000">Netolerované rozměry / General tol.: {{TOLERANCE}}</text>
+  <text x="26" y="169.5" font-family="Arial" font-size="2.5" fill="#000000">Rozměry v mm / Dimensions in mm</text>
+  <text x="26" y="173" font-family="Arial" font-size="2.5" fill="#000000">Ostré hrany srazit / Break sharp edges</text>
+
 </svg>
