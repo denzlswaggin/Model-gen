@@ -1,0 +1,246 @@
+# Parts Roadmap — Power Transmission
+
+Planned direction for the part catalog, agreed 2026-07-22. Nothing here is
+built yet; this document exists so the design decisions are settled before
+any geometry gets cut.
+
+## Why this direction
+
+Adding a part is already cheap: one geometry function plus one `CATALOG`
+entry, no LabVIEW edit (proved by the pillow block). So the bottleneck is
+not the *number* of parts — it is their **depth**.
+
+The current catalog is mostly primitive-level:
+
+| Part | Reality |
+|---|---|
+| `spur_gear` | teeth are trapezoids, not involutes — will not mesh, cannot be used for a real drive (`lib_gears.py:28` admits this) |
+| `hridel` | a cylinder on a disc |
+| `spacer` | a tube |
+
+The plan below goes deep on **power transmission** — gear, shaft, timing
+pulley, chain sprocket — because that is where the catalog currently claims
+capability it does not have.
+
+## Decisions taken
+
+**1. Detailed parts use designation enums plus a derive hook.**
+
+Real parts have 15–25 dimensions, but the LabVIEW UI passes a flat
+`Measurements` array and nobody will fill in 25 rows. Engineers do not pick
+25 dimensions anyway — they pick a *designation* (`6205`, `08B-1`,
+`HTD-5M`) and the dimensions follow.
+
+So a part exposes 4–9 UI parameters, one of which may be an `_e` enum, and
+an optional `derive` hook expands that into the full argument set.
+
+**2. Toothed profiles are built as one wire, not per-tooth booleans.**
+
+`create_spur_gear:48` currently runs one `cut()` per tooth. That is
+tolerable at 24 teeth and unacceptable at 100+. Every toothed part must
+build its complete closed outline as a single wire, then one `Part.Face`,
+then one extrude.
+
+---
+
+## Phase 0 — Foundations
+
+Must land before any new part.
+
+### 0.1 `standards.py` — data tables
+
+Pure data and arithmetic, **no FreeCAD import**. This is a hard constraint:
+`parts_catalog.py:4-7` promises the catalog stays importable by plain
+CPython. Derive hooks live here, never in a `lib_*` module.
+
+- DIN 6885 parallel keys — width, shaft depth `t1`, hub depth `t2`, per
+  shaft-diameter band
+- DIN 471 / 472 retaining ring grooves
+- ISO 606 roller chain — `06B` `08B` `10B` `12B` `16B` → pitch, roller
+  diameter, inner width, plate thickness
+- Timing belt profiles — `HTD3M` `HTD5M` `HTD8M` `GT2` `T5` `T10` → pitch,
+  tooth depth, groove radii, **PLD**
+- Extend `METRIC_THREADS` from M4–M10 to M3–M24
+
+### 0.2 The derive hook
+
+One optional key per catalog entry: `'derive': 'module:function'`.
+
+```python
+call_args, named = coerce_args(spec, raw_args)
+if spec.get('derive'):
+    shape = factory(**load_hook(spec['derive'])(named))   # keyword call
+else:
+    shape = factory(*call_args)                           # unchanged
+```
+
+Properties worth stating explicitly:
+
+- UI parameter order decouples completely from the geometry function
+  signature.
+- **`build_config()` needs no change** — it only reads `spec['params']`, so
+  LabVIEW is untouched. The zero-LabVIEW-edit property survives.
+
+Two caveats to handle in the implementation:
+
+- Derived values bypass the `min`/`max` validation in `coerce_args:289`.
+  Derive hooks must raise `ValueError` with a readable message themselves.
+- `named_values` handed to the drawing should become the *derived* dict, so
+  blueprints print real dimensions rather than a designation string.
+
+### 0.3 `lib_common.py` — shared geometry
+
+| Helper | Callers |
+|---|---|
+| `involute_flank(module, teeth, pressure_angle, shift)` | spur gear, later helical gear and rack |
+| `keyway_cutter(bore_d, width, depth, length)` | gear, pulley, sprocket, shaft, coupling |
+| `bolt_circle(pcd, hole_d, count, depth, start_angle)` | flange, coupling, sprocket, bearing units |
+| `hex_prism(across_flats, height)` | written 3× today in `lib_fasteners.py` |
+| `obround_slot(centre, length, width, depth, axis)` | inline in `create_pillow_block:141` today |
+| `chamfer_cone(d, angle, depth)` | nut, bearing rings, shaft ends |
+
+The first two are on the critical path. The rest are de-duplication of code
+that already exists 2–3 times.
+
+### 0.4 `test_parts.py`
+
+Build every catalog entry at its defaults; assert `shape.isValid()`,
+`Volume > 0`, and no free edges. Cheap now, essential once tangent-arc
+tooth profiles are in play.
+
+### 0.5 Per-part `deflection` in the catalog
+
+`core_tools.py:39` hardcodes 0.005 linear deflection. `flange.stl` is
+already 923 KB and `v_belt_pulley.stl` 720 KB. A 100-tooth involute gear at
+that setting will produce a multi-MB STL and a sluggish LabVIEW 3D preview.
+Land this **before** the gear.
+
+---
+
+## Phase 1 — The parts
+
+Sequence: **gear → shaft → pulley → sprocket**. The gear goes first despite
+being hardest, because it proves the single-wire construction that the
+pulley and sprocket both depend on.
+
+### 1. Involute spur gear — supersedes `spur_gear`
+
+**ISO 53 / DIN 867**, 20° pressure angle.
+
+Construction:
+
+- `rp = m·z/2`, `rb = rp·cos α`, `ra = rp + m(1+x)`, `rf = rp − m(1.25−x)`
+- Involute as a BSpline through ~16 sampled points of
+  `x(t) = rb(cos t + t·sin t)`, `y(t) = rb(sin t − t·cos t)`, positioned
+  using `inv(α) = tan α − α` so tooth thickness at the pitch circle is
+  correct
+- Mirror for the opposing flank; tip arc at `ra`; **root fillet arc tangent
+  to both flank and root circle**; root arc between teeth
+- Rotate-copy the one-pitch segment `z` times → one closed wire → one
+  `Part.Face` → one extrude
+- Then fuse hub, cut bore + keyway + lightening holes
+
+*UI params (~9):* module, teeth, face width, bore Ø, hub Ø, hub length,
+pressure angle, profile shift `x`, lightening-hole count.
+*Derived:* keyway width/depth from bore (DIN 6885), root fillet factor.
+
+**Difficulty: high.**
+
+### 2. Stepped shaft — supersedes `hridel`
+
+The best showcase for derive: nominate *which step* carries a keyway or a
+circlip groove, and DIN 6885 / DIN 471 supply the dimensions from that
+step's diameter.
+
+Features that make it real: per-step diameter and length, fillet or chamfer
+at transitions (stress relief), keyway seats, circlip grooves, DIN 332
+centre holes at both ends.
+
+*UI params:* 4–5 × (Ø, length) with Ø = 0 meaning unused, transition style
+and size, keyway step index and length, circlip step index, centre-holes
+flag.
+
+**Difficulty: medium.** Lowest-risk of the four — a reasonable warm-up if
+the gear feels like too much to open on.
+
+### 3. Timing belt pulley
+
+*UI params (~7):* profile enum, teeth, belt width, flange style
+(`both|one|none`), bore Ø, hub Ø, hub length. Everything else derived.
+
+The detail that separates a real pulley from a fake one is **PLD (pitch
+line differential)**: the belt's pitch line sits *outside* the pulley, so
+`OD = PD − 2·PLD` where `PD = p·z/π`. Get this wrong and the drive is
+geometrically off even though it looks correct.
+
+Same single-wire outline construction as the gear.
+
+**Difficulty: medium-high.**
+
+### 4. Roller chain sprocket
+
+*UI params (~6):* chain enum, teeth, bore Ø, hub Ø, hub length, strands
+(1|2). Rest derived from ISO 606.
+
+`PD = p / sin(π/z)`. The tooth space is the standard's three-arc
+construction — seating curve (≈ `0.505·d1` plus allowance), working curve,
+topping curve. Tooth width ≈ `0.93·b1` for a single strand, chamfered.
+
+**Difficulty: high**, but fully specified by the standard — transcription,
+not invention.
+
+---
+
+## Risks
+
+1. **Boolean-per-tooth does not scale.** Decision 2 above is
+   non-negotiable at 100+ teeth.
+2. **Derived values escape validation.** Derive hooks own their own error
+   messages, or a bad designation silently produces nonsense geometry.
+3. **Arc tangency is where these fail.** Root fillets, HTD groove radii and
+   sprocket working curves are all tangent-arc constructions. A tangency
+   slightly off yields a wire that will not close and a `Part.Face` that
+   throws. This is what 0.4 is for.
+4. **Preview size.** See 0.5 — land it before the gear.
+5. **Drawings.** All four parts deserve dimensioned PDFs and none will get
+   one: the TechDraw path is a silent no-op when the worker runs headlessly
+   under FreeCAD's bundled `python.exe`, and `freecad_worker.py:38` swallows
+   the failure. Worth fixing around part 2.
+
+---
+
+## Deferred
+
+Recorded so they are not re-derived later. Roughly in value order.
+
+**Completing power transmission:** helical gear (involute swept along a
+helix, needs part 1 first), gear rack (nearly free once the basic rack
+profile exists), bevel gear, worm and worm wheel, trapezoidal lead screw
+(Tr, ISO 2904) and nut.
+
+**Shafts and mounting:** rigid and clamp shaft couplings, flange bearing
+units (UCF / UCFL — direct siblings of the pillow block, reusing most
+helpers), shaft collars, circlips (DIN 471/472), deep groove ball bearings
+(DIN 625, 6000–6310).
+
+**Fasteners:** hex nut (DIN 934 / ISO 4032 — the detail everyone omits is
+the 30° conical chamfer on *both* faces), nyloc (DIN 985), flanged nut
+(DIN 6923).
+
+**Structural:** T-slot aluminium extrusion (2020/3030/4040 — one accurate
+cross-section and one extrude, so tiny STL and no boolean risk; the best
+effort-to-value ratio outside power transmission), DIN rail TS35,
+sheet-metal brackets with bend reliefs, enclosures with PCB standoffs and
+cable-gland holes.
+
+**Piping:** weld-neck and slip-on flanges (EN 1092-1 DN/PN, or ASME B16.5).
+
+### Architectural blocker for some of these
+
+A ball bearing or a two-half coupling is genuinely several separate solids,
+but `export_model` assumes one sewn shape and `python/CLAUDE.md` mandates
+`sewShape()`. Multi-body parts need a compound path through the exporter.
+This is entangled with the open Shell-vs-Solid question — every part
+currently exports as a `Shell` rather than a `Solid`, which STEP consumers
+doing CAM or FEA would rather not see. Settle both together, before the
+first multi-body part.

@@ -35,6 +35,8 @@ builds/
 # settings.local.json is per-user. A shared .claude/settings.json, if you
 # ever add one, stays tracked.
 .claude/settings.local.json
+# Scratch git worktrees - full checkouts of the repo, never commit these.
+.claude/worktrees/
 
 # --- OS ---------------------------------------------------------------
 Thumbs.db
