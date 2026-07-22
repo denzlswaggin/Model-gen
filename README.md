@@ -160,4 +160,7 @@ rather than tabulated because they are not part of the boundary standard at all.
 `APPROX` in `standards.py`: timing belt groove form, and ball bearing ball size and count. Check
 against the standard or a supplier catalogue before anything gets manufactured.
 
-This project is a non-commercial educational project.
+## Licence
+
+[MIT](LICENSE). Use it for whatever you like; keep the copyright notice. The standards data carries
+the caveat above regardless of the licence.
