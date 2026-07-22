@@ -50,9 +50,13 @@ if __name__ == '__main__':
         if spec.get('drawing') and wanted:
             try:
                 note_template = spec.get('thread_note')
+                table = spec.get('data_table')
                 written = lib_techdraw.create_drawing(
                     shape, part_type, named_values, working_dir,
-                    thread_note=note_template.format(**named_values) if note_template else None
+                    thread_note=note_template.format(**named_values) if note_template else None,
+                    table_rows=(parts_catalog.load_hook(table)(named_values)
+                                if table else None),
+                    title=spec.get('label'),
                 )
                 # stderr, not stdout: LabVIEW reads stdout as the model
                 # path (main_generator returns it verbatim), so an extra

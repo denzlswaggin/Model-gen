@@ -74,6 +74,10 @@ METRIC_SIZES = ['M4', 'M5', 'M6', 'M8', 'M10']
 #                 MUST live in a FreeCAD-free module (standards.py): the
 #                 hook also runs inside labview_api.validate, which loads
 #                 in LabVIEW's own Python session where FreeCAD is absent.
+#   data_table  - optional "module:function" returning [(label, value)]
+#                 for the drawing's cutting-data table. A gear or
+#                 sprocket drawing is expected to carry one: you cannot
+#                 put a dimension arrow on "module 2".
 #   deflection  - optional (linear, angular) mesh fineness override for the
 #                 STL. Omitted means core_tools picks the default. Coarsen
 #                 it on high tooth counts or the LabVIEW 3D preview crawls.
@@ -255,6 +259,7 @@ CATALOG = {
         'derive': 'standards:derive_spur_gear',
         'sharp': True,
         'drawing': True,
+        'data_table': 'standards:gear_drawing_data',
         # Involute flanks are curved, so the sharp default meshes them very
         # finely - a high tooth count runs to megabytes and the LabVIEW 3D
         # preview crawls. This keeps a 100-tooth gear readable and small.
@@ -283,6 +288,7 @@ CATALOG = {
         'sharp': True,
         'deflection': (0.02, 0.15),
         'drawing': True,
+        'data_table': 'standards:pulley_drawing_data',
         'params': [
             _e('profile', 'Belt profile', 'HTD5M',
                ['GT2', 'HTD3M', 'HTD5M', 'HTD8M', 'T5', 'T10']),
@@ -303,6 +309,7 @@ CATALOG = {
         'sharp': True,
         'deflection': (0.02, 0.15),
         'drawing': True,
+        'data_table': 'standards:sprocket_drawing_data',
         'params': [
             _e('chain', 'Chain size', '08B',
                ['05B', '06B', '08B', '10B', '12B', '16B', '20B',

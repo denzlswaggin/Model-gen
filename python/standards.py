@@ -823,6 +823,72 @@ def derive_sprocket(values):
     }
 
 
+# --------------------------------------------------------------------------
+# Drawing data tables
+#
+# A gear or sprocket drawing carries a data table as a matter of course,
+# because the cutting data cannot be dimensioned onto the views - you
+# cannot put an arrow on "module 2" or "20 degree pressure angle". These
+# return [(label, value), ...] for lib_techdraw to draw as a boxed table.
+#
+# FreeCAD-free like everything else here, and driven off the values the
+# derive hook already produced.
+# --------------------------------------------------------------------------
+
+def gear_drawing_data(values):
+    """ISO 53 spur gear cutting data."""
+    module = values['module']
+    teeth = int(values['num_teeth'])
+    geometry = gear_geometry(module, teeth, values['pressure_angle'],
+                             values['profile_shift'])
+    return [
+        ('Module m', f"{module:g}"),
+        ('Teeth z', f"{teeth}"),
+        ('Pressure angle', f"{values['pressure_angle']:g} deg"),
+        ('Profile shift x', f"{values['profile_shift']:g}"),
+        ('Pitch dia', f"{2 * geometry['pitch_radius']:.2f}"),
+        ('Tip dia', f"{2 * geometry['tip_radius']:.2f}"),
+        ('Root dia', f"{2 * geometry['root_radius']:.2f}"),
+        ('Face width', f"{values['face_width']:g}"),
+        ('Standard', 'ISO 53 / DIN 867'),
+    ]
+
+
+def sprocket_drawing_data(values):
+    """ISO 606 sprocket data."""
+    geometry = sprocket_geometry(values['chain'], int(values['teeth']))
+    strands = int(values['strands'])
+    return [
+        ('Chain', str(values['chain'])),
+        ('Teeth z', f"{int(values['teeth'])}"),
+        ('Pitch p', f"{geometry['pitch']:g}"),
+        ('Roller dia', f"{geometry['roller_diameter']:g}"),
+        ('Pitch dia', f"{geometry['pitch_diameter']:.2f}"),
+        ('Tip dia', f"{2 * geometry['outside_radius']:.2f}"),
+        ('Root dia', f"{2 * geometry['root_radius']:.2f}"),
+        ('Strands', 'simplex' if strands == 1 else 'duplex'),
+        ('Standard', 'ISO 606'),
+    ]
+
+
+def pulley_drawing_data(values):
+    """Synchronous belt pulley data."""
+    profile = str(values['profile'])
+    teeth = int(values['teeth'])
+    belt = timing_belt(profile)
+    groove = pulley_groove(profile, teeth)
+    return [
+        ('Belt profile', profile),
+        ('Teeth z', f"{teeth}"),
+        ('Pitch p', f"{belt['pitch']:g}"),
+        ('PLD', f"{belt['pld']:.4f}"),
+        ('Pitch dia', f"{groove['pitch_diameter']:.2f}"),
+        ('Outside dia', f"{groove['outside_diameter']:.2f}"),
+        ('Groove depth', f"{groove['depth']:g}"),
+        ('Belt width', f"{values['belt_width']:g}"),
+    ]
+
+
 MAX_SHAFT_STEPS = 5
 
 

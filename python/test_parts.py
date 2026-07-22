@@ -1195,6 +1195,125 @@ def test_drawing_views_stay_inside_their_cells():
                 os.remove(path)
     finally:
         if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def test_drawing_carries_its_standards_annotation():
+    """
+    A drawing without its annotation layer is a picture, not a
+    manufacturing document. These are the pieces a reader looks for
+    first, and their absence is what marks a sheet as unreviewed CAD
+    output.
+    """
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_annotation')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        spec = parts_catalog.get_part('spur_gear')
+        raw = [str(p['default']) for p in spec['params']]
+        args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+        shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+        rows = parts_catalog.load_hook(spec['data_table'])(values)
+        written = lib_techdraw.create_drawing(
+            shape, 'spur_gear', values, output,
+            table_rows=rows, title=spec['label'])
+
+        with open(written['svg'], 'r', encoding='utf-8') as handle:
+            svg = handle.read()
+
+        required = {
+            'projection symbol': 'FIRST ANGLE',
+            'general tolerance': 'ISO 2768',
+            'units note': 'Dimensions in mm',
+            'cutting data table': 'CUTTING DATA',
+            'material in title block': 'Materi',
+            'centre lines': lib_techdraw.DASH_CENTRE,
+        }
+        for what, needle in required.items():
+            if needle not in svg:
+                raise AssertionError(f"drawing is missing its {what}")
+
+        # The title block must name the PART, not the project that made
+        # it - the template ships with one project name baked in and it
+        # was appearing on every sheet, sprockets included.
+        if spec['label'] not in svg:
+            raise AssertionError("title block does not name the part")
+        if 'Generátor Lícovaných Šroubů' in svg:
+            raise AssertionError("title block still shows the template default")
+
+        # Cutting data has to be the real numbers, not placeholders.
+        if 'Module m' not in svg or '>2<' not in svg:
+            raise AssertionError("cutting data table lost its values")
+
+        # ISO 128 line hierarchy: outline heavier than annotation.
+        # Checked inside the VIEW groups only - the template's own frame
+        # and title block use 0.7 quite legitimately, and looking at the
+        # whole sheet just finds those.
+        import re
+        view_groups = re.findall(
+            r'<g transform="translate\([^"]*\)">(.*?)\n?</g>', svg, re.S)
+        if not view_groups:
+            raise AssertionError("no view groups found to check line weights")
+        for fragment in view_groups:
+            if 'stroke-width="0.7"' in fragment:
+                raise AssertionError(
+                    "TechDraw's flat 0.7 survived inside a view - "
+                    "the line hierarchy is gone")
+        if f'stroke-width="{lib_techdraw.WIDTH_VISIBLE}"' not in svg:
+            raise AssertionError("visible outline is not at its own weight")
+
+        for kind in ('svg', 'dxf'):
+            os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def test_hidden_lines_are_shown_but_not_when_they_smear():
+    """
+    Hidden detail is worth showing right up until it is not. A shaft has
+    36 hidden edges and they tell you where the bore is; a spur gear
+    front view has 275, one per far-side tooth flank, and they cover the
+    outline in grey. The busy case has to be dropped AND said out loud,
+    not silently skipped.
+    """
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_hidden')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        results = {}
+        for part_id in ('stepped_shaft', 'spur_gear'):
+            spec = parts_catalog.get_part(part_id)
+            raw = [str(p['default']) for p in spec['params']]
+            args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output)
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                results[part_id] = handle.read()
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+
+        shaft = results['stepped_shaft']
+        if f'stroke-dasharray="{lib_techdraw.DASH_HIDDEN}"' not in shaft:
+            raise AssertionError("the shaft lost its hidden detail")
+
+        gear = results['spur_gear']
+        if 'hidden detail omitted' not in gear:
+            raise AssertionError(
+                "the gear's hidden lines were dropped without saying so")
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
             os.rmdir(output)
 
 
@@ -1252,6 +1371,8 @@ def test_every_drawing_part_actually_draws():
                 os.remove(written[kind])
     finally:
         if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
             os.rmdir(output)
 
 
@@ -1346,6 +1467,8 @@ GEOMETRY_TESTS = [
     test_drawings_never_import_the_gui,
     test_drawing_writes_svg_and_dxf,
     test_drawing_views_stay_inside_their_cells,
+    test_drawing_carries_its_standards_annotation,
+    test_hidden_lines_are_shown_but_not_when_they_smear,
     test_every_drawing_part_actually_draws,
     test_every_part_builds,
 ]
