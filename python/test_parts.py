@@ -1063,10 +1063,14 @@ def test_drawing_writes_svg_and_dxf():
     import xml.etree.ElementTree as ElementTree
     ElementTree.fromstring(svg)
 
-    # The parameter block has to carry the values the part was built from.
-    for expected in ('Part: testbolt', 'bolt_length = 30', 'Thread: M8 - 6g'):
+    # The sheet has to carry the values the part was built from. Part,
+    # material and scale moved into the title block; the note block keeps
+    # the thread callout and the build parameters.
+    for expected in ('testbolt', 'bolt_length = 30', 'Thread: M8 - 6g'):
         if expected not in svg:
-            raise AssertionError(f"parameter block is missing {expected!r}")
+            raise AssertionError(f"sheet is missing {expected!r}")
+    if written['fields']['TITLE'] != 'testbolt':
+        raise AssertionError("title block does not name the part")
 
     # Three projected views, each placed and y-flipped onto the sheet.
     # Matched by shape rather than by the literal "scale(1,-1)" the first
@@ -1328,7 +1332,7 @@ def test_hidden_lines_are_shown_but_not_when_they_smear():
             raise AssertionError("the shaft lost its hidden detail")
 
         gear = results['spur_gear']
-        if 'hidden detail omitted' not in gear:
+        if 'hidden edges omitted' not in gear:
             raise AssertionError(
                 "the gear's hidden lines were dropped without saying so")
     finally:
@@ -1741,6 +1745,69 @@ def test_hatch_leaves_holes_empty():
                     f"hatch ran through the hole at {x:.2f},{y:.2f}")
 
 
+def test_annotation_stays_out_of_the_title_block():
+    """
+    Nothing the generator draws may land on the template's own boxes.
+
+    This is the failure mode a structural check does not see: the sheet
+    stays valid XML, every view sits in its cell, every dimension is
+    correct - and the general surface finish symbol is drawn straight
+    through the notes text with its companion marker inside the title
+    block, because both were still positioned for the template that came
+    before. It only shows up when somebody looks at the sheet.
+
+    Regions come from the template: notes x 24..104, title block
+    x 107..287, both from y 155 down.
+    """
+    import re
+
+    output = os.path.join(_HERE, '_test_collide')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        for part_id in ('spur_gear', 'sprocket', 'stepped_shaft', 'flange',
+                        'hex_bolt'):
+            written, svg = _drawing_for(part_id, output)
+
+            # Text must not run out of the box it starts in.
+            for match in re.finditer(
+                    r'<text x="([\d.]+)" y="([\d.]+)"[^>]*'
+                    r'font-size="([\d.]+)"[^>]*>([^<]*)</text>', svg):
+                x, y = float(match.group(1)), float(match.group(2))
+                size, label = float(match.group(3)), match.group(4)
+                if y <= 155 or not label.strip():
+                    continue
+                width = len(label) * size * 0.55
+                if x < 104 and x + width > 106:
+                    raise AssertionError(
+                        f"{part_id}: note {label[:30]!r} runs out of the "
+                        f"notes box to x={x + width:.1f}")
+
+            # The surface-finish symbol is drawn by us, not the template,
+            # so it is the one that drifts when the template changes.
+            for match in re.finditer(r'Ra ([\d.]+)</text>', svg):
+                pass
+            for match in re.finditer(
+                    r'<path d="M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+) '
+                    r'L ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+)" />', svg):
+                xs = [float(match.group(i)) for i in (1, 3, 5, 7)]
+                ys = [float(match.group(i)) for i in (2, 4, 6, 8)]
+                if min(ys) < 155:
+                    continue          # up in the drawing area, fine
+                if max(xs) > 107:
+                    raise AssertionError(
+                        f"{part_id}: annotation at x={max(xs):.1f} "
+                        f"y={min(ys):.1f} is inside the title block")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
 def test_views_fill_the_sheet():
     """
     The views have to actually use the paper.
@@ -1946,6 +2013,7 @@ GEOMETRY_TESTS = [
     test_washer_is_built_to_its_stated_diameters,
     test_dimensions_stay_on_the_sheet,
     test_views_fill_the_sheet,
+    test_annotation_stays_out_of_the_title_block,
     test_section_cuts_exactly_where_it_should,
     test_section_is_hatched_and_labelled,
     test_hatch_leaves_holes_empty,

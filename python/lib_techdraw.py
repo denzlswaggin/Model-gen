@@ -77,7 +77,7 @@ VIEW_CELLS = {
 
 # Free strip to the LEFT of the title block, which is where a drawing
 # conventionally carries its notes.
-NOTE_BLOCK = (26.0, 177.0, 78.0, 21.0)
+NOTE_BLOCK = (26.0, 181.0, 78.0, 17.0)
 
 # Where the cutting-data table sits when a part has one.
 TABLE_BOX = (196.0, 16.0, 87.0, 66.0)
@@ -211,11 +211,11 @@ def _parameter_lines(part_type, params, material, thread_note,
     'include_params' is off for parts that carry a cutting-data table,
     where listing the same numbers twice just crowds the sheet.
     """
-    lines = [f"Part: {part_type}", f"Material: {material}"]
+    # Part, material and scale live in the title block now, so repeating
+    # them here just crowds a box that only holds about five lines.
+    lines = []
     if thread_note:
         lines.append(f"Thread: {thread_note}")
-    if scale_label:
-        lines.append(f"Scale: {scale_label}")
     lines.extend(notes)
     if include_params:
         for label, value in params.items():
@@ -1154,9 +1154,17 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
         if dims:
             body.append(f'<g>{dims}</g>')
 
-    note_x, note_y, _, note_h = NOTE_BLOCK
+    note_x, note_y, note_w, note_h = NOTE_BLOCK
     leading = 3.3
     room = int(note_h // leading)
+
+    # Clip to the width of the box as well as its height. A note that
+    # overruns does not wrap, it just carries on across the sheet and
+    # into the title block.
+    font = 2.6
+    columns = max(int(note_w / (font * 0.55)), 8)
+    lines = [line if len(line) <= columns else line[:columns - 1] + '…'
+             for line in lines]
     text_lines = []
     for index, line in enumerate(lines[:room]):
         text_lines.append(
@@ -1175,10 +1183,12 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
     if table_rows:
         body.append(_data_table(table_rows, TABLE_BOX))
 
-    # General roughness, stated once for everything not marked otherwise.
-    general = standards.roughness('general')
-    body.append(_surface_finish(92.0, 168.0, general, size=0.7))
-    body.append(_dim_text(112.0, 168.0, '(  )', anchor='middle'))
+    # General roughness, stated once for everything not marked
+    # otherwise. Sits in the clear corner of the notes box - it used to
+    # be at coordinates from the previous template and landed on top of
+    # the note text, with its companion marker inside the title block.
+    body.append(_surface_finish(88.0, 176.0, standards.roughness('general'),
+                                size=0.5))
 
     sheet = _fill_template(template_text, fields or {})
 
@@ -1349,8 +1359,7 @@ def create_drawing(shape, part_type, params, output_dir,
         is_round = (abs(top_w - top_h) < 0.05 * max(top_w, 1e-9)
                     and abs(top_w - front_w) < 0.05 * max(front_w, 1e-9))
 
-        notes = [f"{name}: hidden detail omitted ({count} edges), "
-                 f"section required"
+        notes = [f"{name}: {count} hidden edges omitted"
                  for name, count in omitted.items()]
         # Title block. The date is the day the sheet was issued, which
         # is what a drawing is supposed to carry - the old template had
