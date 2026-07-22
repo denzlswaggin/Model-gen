@@ -35,19 +35,29 @@ if __name__ == '__main__':
                                     sharp=spec.get('sharp'),
                                     deflection=parts_catalog.mesh_settings(spec))
 
-        # Drawing (PDF) - best-effort only. This goes through TechDraw's
-        # Qt-based PDF renderer, which is heavier and more failure-prone
-        # than the plain STL/STEP export above, so a problem here must
+        # Drawing (SVG + DXF) - still best-effort, so a problem here can
         # never take down the part generation LabVIEW is waiting on.
+        #
+        # It is no longer a silent no-op, though. This used to go through
+        # TechDraw's Qt PDF renderer, which cannot load in this
+        # interpreter at all, so the except below swallowed a failure on
+        # EVERY run and the process still exited 0 - drawings looked like
+        # they worked and never once existed. See lib_techdraw.
         if spec.get('drawing'):
             try:
                 note_template = spec.get('thread_note')
-                lib_techdraw.create_drawing(
+                written = lib_techdraw.create_drawing(
                     shape, part_type, named_values, working_dir,
                     thread_note=note_template.format(**named_values) if note_template else None
                 )
+                # stderr, not stdout: LabVIEW reads stdout as the model
+                # path (main_generator returns it verbatim), so an extra
+                # line there would break the path it gets back.
+                print(f"drawing: {written['svg']}, {written['dxf']}", file=sys.stderr)
             except Exception as drawing_error:
-                print(f"WARNING: drawing export failed: {drawing_error}", file=sys.stderr)
+                print(f"WARNING: drawing export failed: "
+                      f"{type(drawing_error).__name__}: {drawing_error}",
+                      file=sys.stderr)
 
         # Send the path back as text (the bridge reads it from this 'print')
         print(output_file)

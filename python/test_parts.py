@@ -1002,6 +1002,117 @@ def test_sprocket_derive_hook_catches_it_first():
         raise AssertionError("validate() rejected a good sprocket")
 
 
+def test_drawings_never_import_the_gui():
+    """
+    The regression that matters most here.
+
+    lib_techdraw used to end with Gui.export(page, pdf). PDF export lives
+    in TechDrawGui, which cannot load outside a real Qt GUI - not in
+    freecadcmd, and not in the bundled python.exe that LabVIEW drives,
+    where FreeCADGui is a stub with neither getMainWindow nor export. So
+    the drawing failed on every single run, the best-effort except in the
+    worker swallowed it, and the process still exited 0.
+
+    Nothing about that was visible from the outside, which is exactly why
+    it survived so long. Asserting the module never reaches for the GUI
+    at all is what stops it coming back.
+    """
+    import lib_techdraw
+    source_path = lib_techdraw.__file__.replace('.pyc', '.py')
+    with open(source_path, 'r', encoding='utf-8') as handle:
+        source = handle.read()
+
+    for line in source.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('#') or stripped.startswith('*'):
+            continue          # the docstring explains why, that is fine
+        if 'import FreeCADGui' in stripped or 'import TechDrawGui' in stripped:
+            raise AssertionError(
+                f"lib_techdraw reaches for the GUI again: {stripped!r}"
+            )
+
+    if 'FreeCADGui' in sys.modules:
+        raise AssertionError(
+            "FreeCADGui got imported - drawings must stay headless")
+
+
+def test_drawing_writes_svg_and_dxf():
+    import lib_techdraw
+    import lib_fasteners
+
+    output = os.path.join(_HERE, '_test_drawings')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+
+    shape = lib_fasteners.create_hex_bolt('M8', 30.0)
+    written = lib_techdraw.create_drawing(
+        shape, 'testbolt', {'thread_size': 'M8', 'bolt_length': 30.0},
+        output, thread_note='M8 - 6g')
+
+    for kind in ('svg', 'dxf'):
+        path = written[kind]
+        if not os.path.exists(path):
+            raise AssertionError(f"{kind} was not written")
+        if os.path.getsize(path) < 500:
+            raise AssertionError(f"{kind} is suspiciously small - no geometry?")
+
+    with open(written['svg'], 'r', encoding='utf-8') as handle:
+        svg = handle.read()
+
+    # Well formed, or nothing will open it.
+    import xml.etree.ElementTree as ElementTree
+    ElementTree.fromstring(svg)
+
+    # The parameter block has to carry the values the part was built from.
+    for expected in ('Part: testbolt', 'bolt_length = 30', 'Thread: M8 - 6g'):
+        if expected not in svg:
+            raise AssertionError(f"parameter block is missing {expected!r}")
+
+    # Three projected views, each placed and y-flipped onto the sheet.
+    if svg.count('scale(1,-1)') != 3:
+        raise AssertionError(
+            f"expected 3 placed views, found {svg.count('scale(1,-1)')}")
+
+    for path in written.values():
+        os.remove(path)
+    os.rmdir(output)
+
+
+def test_every_drawing_part_actually_draws():
+    """
+    Every part flagged 'drawing' must produce both files. The flag was
+    set on two parts for months while the export could not run at all.
+    """
+    import lib_techdraw
+
+    flagged = [p for p, s in parts_catalog.CATALOG.items() if s.get('drawing')]
+    if not flagged:
+        raise AssertionError("no part has drawings enabled")
+
+    output = os.path.join(_HERE, '_test_drawings_all')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        for part_id in flagged:
+            spec = parts_catalog.get_part(part_id)
+            raw = [str(p['default']) for p in spec['params']]
+            args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+            note = spec.get('thread_note')
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output,
+                thread_note=note.format(**values) if note else None)
+
+            for kind in ('svg', 'dxf'):
+                if os.path.getsize(written[kind]) < 500:
+                    raise AssertionError(f"{part_id}: {kind} came out empty")
+                os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            os.rmdir(output)
+
+
 def test_every_part_builds():
     """
     The real regression net: build every catalog entry at its defaults
@@ -1089,6 +1200,9 @@ GEOMETRY_TESTS = [
     test_pulley_rejects_bad_geometry,
     test_sprocket_duplex_spacing,
     test_sprocket_rejects_bad_geometry,
+    test_drawings_never_import_the_gui,
+    test_drawing_writes_svg_and_dxf,
+    test_every_drawing_part_actually_draws,
     test_every_part_builds,
 ]
 

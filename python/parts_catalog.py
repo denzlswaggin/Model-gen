@@ -160,7 +160,7 @@ CATALOG = {
         # turns this shaft into a 5.5 MB STL. See core_tools.
         'sharp': True,
         'deflection': (0.05, 0.3),
-        'drawing': False,
+        'drawing': True,
         'params': [
             # Steps run from the z=0 end upward. A diameter of 0 ends the
             # shaft, which is how a flat array carries a variable number
@@ -254,7 +254,7 @@ CATALOG = {
         'factory': 'lib_gears:create_involute_spur_gear',
         'derive': 'standards:derive_spur_gear',
         'sharp': True,
-        'drawing': False,
+        'drawing': True,
         # Involute flanks are curved, so the sharp default meshes them very
         # finely - a high tooth count runs to megabytes and the LabVIEW 3D
         # preview crawls. This keeps a 100-tooth gear readable and small.
@@ -282,7 +282,7 @@ CATALOG = {
         # sharp=True for the mesh control, not the edges - see core_tools.
         'sharp': True,
         'deflection': (0.02, 0.15),
-        'drawing': False,
+        'drawing': True,
         'params': [
             _e('profile', 'Belt profile', 'HTD5M',
                ['GT2', 'HTD3M', 'HTD5M', 'HTD8M', 'T5', 'T10']),
@@ -302,7 +302,7 @@ CATALOG = {
         # sharp=True for the mesh control, not the edges - see core_tools.
         'sharp': True,
         'deflection': (0.02, 0.15),
-        'drawing': False,
+        'drawing': True,
         'params': [
             _e('chain', 'Chain size', '08B',
                ['05B', '06B', '08B', '10B', '12B', '16B', '20B',

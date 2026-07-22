@@ -6,6 +6,8 @@
 *.step
 *.stp
 *.pdf
+drawing_*.svg
+drawing_*.dxf
 
 # --- Python -----------------------------------------------------------
 __pycache__/

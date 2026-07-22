@@ -56,7 +56,9 @@ When writing or modifying FreeCAD Python code for this project, you MUST adhere 
 
 &#x20;   \*   \*Correct:\* `page.addView(front\_view); front\_view.X = 130; front\_view.Y = 110`
 
-\*   \*\*GUI is mandatory for PDF export.\*\* TechDraw uses Qt for PDF rendering. `FreeCADGui.showMainWindow()` must be initialized before generating drawings.
+\*   \*\*Drawings must be headless - never import `FreeCADGui` or `TechDrawGui`.\*\* PDF export lives in `TechDrawGui`, which cannot load outside a real Qt GUI: `freecadcmd` answers "Cannot load Gui module in console application", and the `FreeCADGui` in the bundled `python.exe` LabVIEW drives is a stub with no `getMainWindow` and no `export`. Reaching for it does not raise anything obvious - the worker's best-effort `except` swallows it and the run still exits 0, so drawings appear to work and never happen.
+
+\*   \*\*Export drawings as DXF and SVG instead.\*\* The plain `TechDraw` module needs no GUI: `TechDraw.writeDXFPage(page, path)` writes the whole page, `TechDraw.viewPartAsSvg(view)` returns one view as an SVG fragment. `lib\_techdraw` composes the SVG sheet itself, because `writeDXFPage` drops the template - page and view exports come back byte-identical, so no border and no title block.
 
 \*   \*\*Template Paths on Windows:\*\* FreeCAD's TechDraw `Template` property strictly requires forward slashes (`/`). Always run `.replace('\\\\', '/')` on template paths, even on Windows, otherwise the page will render completely blank.
 

@@ -310,10 +310,32 @@ being buildable proves nothing here.
    controlled must be `sharp: True`, regardless of whether its edges are
    actually sharp. The shaft went 5.9 MB → 245 KB on that basis. Worth
    revisiting whether `export_model` should just always use MeshPart.
-5. **Drawings.** All four parts deserve dimensioned PDFs and none will get
-   one: the TechDraw path is a silent no-op when the worker runs headlessly
-   under FreeCAD's bundled `python.exe`, and `freecad_worker.py:38` swallows
-   the failure. Worth fixing around part 2.
+5. **Drawings.** — **RESOLVED**, though not as planned. The diagnosis was
+   right (silent no-op, swallowed by the worker's best-effort `except`),
+   but the assumed fix — run the worker under a FreeCAD binary with a real
+   Qt context — does not work. `freecadcmd` has the *same* stub
+   `FreeCADGui`: no `getMainWindow`, and no `Gui.export` either. PDF export
+   lives in `TechDrawGui`, which refuses to load in any console
+   interpreter at all.
+
+   **PDF is structurally unavailable headlessly. DXF and SVG are not.**
+   The projection was never the problem — the plain `TechDraw` module
+   builds the page and projects the views quite happily in the bundled
+   `python.exe` that LabVIEW drives. So `lib_techdraw` now writes
+   `drawing_<part>.dxf` via `TechDraw.writeDXFPage` and composes
+   `drawing_<part>.svg` from the template plus `TechDraw.viewPartAsSvg`
+   fragments. DXF is the better workshop deliverable anyway: a CAM package
+   can read it and a PDF cannot.
+
+   The SVG sheet is composed by hand because `writeDXFPage` drops the
+   template — page and view exports came back byte-identical, so no border
+   and no title block. Composing it also puts the **derived** parameter
+   dict on the sheet, which is what `resolve_args` has been returning
+   since Phase 0 for exactly this purpose and had never once been used.
+
+   Enabled on all four Phase 1 parts. A test asserts `lib_techdraw` never
+   imports `FreeCADGui` or `TechDrawGui`, since that is the mistake that
+   hid for months.
 
 ---
 
