@@ -449,6 +449,77 @@ def test_involute_gear_across_tooth_counts():
             raise AssertionError(f"z={teeth} x={shift}: no volume")
 
 
+def test_helical_gear_works_in_the_transverse_plane():
+    """
+    A helical gear is CUT with a normal module but SHAPED by the
+    transverse one, and mixing them up is the classic error: the gear
+    comes out the size of a spur gear and meshes with nothing.
+
+        mt = mn / cos(beta)      d = mn*z / cos(beta)
+    """
+    normal_module, teeth = 2.0, 24
+    for helix in (0.0, 15.0, 20.0, 30.0):
+        geometry = standards.helical_gear_geometry(normal_module, teeth, helix)
+        beta = math.radians(helix)
+
+        close(geometry['transverse_module'], normal_module / math.cos(beta),
+              tolerance=1e-9, what=f'transverse module at {helix} deg')
+        close(2 * geometry['pitch_radius'],
+              normal_module * teeth / math.cos(beta),
+              tolerance=1e-9, what=f'pitch diameter at {helix} deg')
+        close(geometry['transverse_pressure_angle'],
+              math.degrees(math.atan(math.tan(math.radians(20.0)) / math.cos(beta))),
+              tolerance=1e-9, what=f'transverse pressure angle at {helix} deg')
+
+    # At zero helix it must BE a spur gear, exactly.
+    straight = standards.helical_gear_geometry(normal_module, teeth, 0.0)
+    spur = standards.gear_geometry(normal_module, teeth)
+    for key in ('pitch_radius', 'base_radius', 'tip_radius', 'root_radius'):
+        close(straight[key], spur[key], tolerance=1e-9,
+              what=f'zero-helix {key} against the spur gear')
+
+    expect_raises(ValueError, standards.helical_gear_geometry, 2.0, 24, 50.0)
+
+
+def test_helical_gear_twists_by_its_helix_angle():
+    """
+    The tooth has to follow the helix, and its hand has to be the hand
+    asked for. A right-hand gear meshes with a left-hand one on a
+    parallel shaft, so this is not cosmetic.
+
+        theta = b * tan(beta) / r_pitch
+    """
+    import lib_gears
+
+    normal_module, teeth, helix, face = 2.0, 24, 20.0, 20.0
+    geometry = standards.helical_gear_geometry(normal_module, teeth, helix)
+
+    def tooth_angle(shape, z):
+        ring = (Part.makeCylinder(geometry['tip_radius'] + 0.5, 0.4,
+                                  FreeCAD.Vector(0, 0, z))
+                .cut(Part.makeCylinder(geometry['tip_radius'] - 0.3, 0.4,
+                                       FreeCAD.Vector(0, 0, z))))
+        section = shape.common(ring)
+        centre = section.Solids[0].CenterOfMass
+        return math.degrees(math.atan2(centre.y, centre.x))
+
+    low, high = 0.2, face - 0.6
+    expected = math.degrees(
+        (high - low) * math.tan(math.radians(helix)) / geometry['pitch_radius'])
+
+    turns = {}
+    for hand in ('right', 'left'):
+        gear = lib_gears.create_helical_gear(
+            normal_module, teeth, helix, face, 12.0, hand=hand,
+            hub_diameter=24.0, hub_length=8.0)
+        turns[hand] = tooth_angle(gear, high) - tooth_angle(gear, low)
+
+    close(turns['right'], expected, tolerance=0.15, what='right-hand twist')
+    close(turns['left'], -expected, tolerance=0.15, what='left-hand twist')
+    if turns['right'] * turns['left'] >= 0:
+        raise AssertionError("both hands twist the same way")
+
+
 def test_involute_gear_dimensions():
     """
     The gear must actually come out the size the standard says, not just
@@ -2325,6 +2396,7 @@ CATALOG_TESTS = [
     test_labview_api_is_freecad_free,
     test_gear_derive_hook_catches_it_first,
     test_gear_keyway_comes_from_the_standard,
+    test_helical_gear_works_in_the_transverse_plane,
     test_shaft_derive_hook,
     test_pulley_groove_solves_back_to_its_inputs,
     test_pulley_land_guard,
@@ -2350,6 +2422,7 @@ GEOMETRY_TESTS = [
     test_socket_screw_recess_is_fully_cut,
     test_finish_returns_a_solid,
     test_involute_gear_across_tooth_counts,
+    test_helical_gear_twists_by_its_helix_angle,
     test_involute_gear_dimensions,
     test_involute_gear_tooth_count,
     test_involute_gear_rejects_bad_geometry,

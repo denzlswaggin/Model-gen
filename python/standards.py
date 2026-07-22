@@ -835,6 +835,138 @@ def derive_sprocket(values):
 # derive hook already produced.
 # --------------------------------------------------------------------------
 
+def helical_gear_geometry(normal_module, teeth, helix_angle,
+                          pressure_angle=20.0, profile_shift=0.0):
+    """
+    ISO 53 helical gear, worked in the TRANSVERSE plane.
+
+    A helical gear is cut with a normal module and a normal pressure
+    angle - those are the hob's dimensions - but the shape you see in a
+    section perpendicular to the axis, which is what gets extruded, is an
+    involute of the TRANSVERSE module and transverse pressure angle:
+
+        mt = mn / cos(beta)          tan(alpha_t) = tan(alpha_n)/cos(beta)
+
+    so the pitch diameter is mn*z/cos(beta), larger than a spur gear of
+    the same normal module and tooth count. Getting this the wrong way
+    round is the classic helical gear error: the gear comes out the size
+    of a spur gear and meshes with nothing.
+    """
+    if not 0.0 <= helix_angle < 45.0:
+        raise ValueError(
+            f"Helix angle must be between 0 and 45 degrees, got {helix_angle:g}")
+
+    beta = math.radians(helix_angle)
+    transverse_module = normal_module / math.cos(beta)
+    transverse_pressure = math.degrees(
+        math.atan(math.tan(math.radians(pressure_angle)) / math.cos(beta)))
+
+    geometry = gear_geometry(transverse_module, teeth, transverse_pressure,
+                             profile_shift)
+    geometry.update({
+        'normal_module': normal_module,
+        'transverse_module': transverse_module,
+        'helix_angle': helix_angle,
+        'helix_angle_rad': beta,
+        'normal_pressure_angle': pressure_angle,
+        'transverse_pressure_angle': transverse_pressure,
+        # How far the tooth advances along the axis in one full turn.
+        'lead': (math.pi * transverse_module * teeth / math.tan(beta)
+                 if beta > 1e-9 else float('inf')),
+        'axial_pitch': (math.pi * normal_module / math.sin(beta)
+                        if beta > 1e-9 else float('inf')),
+    })
+    return geometry
+
+
+def derive_helical_gear(values):
+    """Expand the helical gear UI parameters, as derive_spur_gear does."""
+    bore = values['bore_diameter']
+    hub = values['hub_diameter']
+    hand = str(values['hand']).strip().lower()
+
+    if bore <= 0:
+        raise ValueError("Bore diameter must be positive")
+    if hub > 0 and hub <= bore:
+        raise ValueError(
+            f"Hub diameter {hub:g} must be larger than the bore {bore:g}, "
+            f"or 0 for no hub")
+    if hand not in ('right', 'left'):
+        raise ValueError("Hand must be 'right' or 'left'")
+
+    geometry = helical_gear_geometry(
+        values['normal_module'], int(values['num_teeth']),
+        values['helix_angle'], values['pressure_angle'],
+        values['profile_shift'])
+    root_diameter = 2.0 * geometry['root_radius']
+
+    tip_half_angle = (geometry['half_thickness_base']
+                      - involute(math.acos(min(
+                          geometry['base_radius'] / geometry['tip_radius'], 1.0))))
+    if tip_half_angle <= 0:
+        raise ValueError(
+            f"{int(values['num_teeth'])} teeth at {values['helix_angle']:g} "
+            f"degrees helix gives a pointed tooth - add teeth or profile shift")
+    if bore >= root_diameter:
+        raise ValueError(
+            f"A {bore:g} mm bore breaks through the tooth roots "
+            f"(root diameter is {root_diameter:.2f} mm)")
+    if hub >= root_diameter:
+        raise ValueError(
+            f"A {hub:g} mm hub would swallow the teeth "
+            f"(root diameter is {root_diameter:.2f} mm)")
+
+    if bore > _KEY_MIN_SHAFT:
+        key = parallel_key(bore)
+        keyway_width, keyway_depth = key['width'], key['hub_depth']
+    else:
+        keyway_width = keyway_depth = 0.0
+
+    return {
+        'normal_module': values['normal_module'],
+        'num_teeth': int(values['num_teeth']),
+        'helix_angle': values['helix_angle'],
+        'hand': hand,
+        'face_width': values['face_width'],
+        'bore_diameter': bore,
+        'hub_diameter': hub,
+        'hub_length': values['hub_length'],
+        'pressure_angle': values['pressure_angle'],
+        'profile_shift': values['profile_shift'],
+        'lightening_holes': int(values['lightening_holes']),
+        'keyway_width': keyway_width,
+        'keyway_depth': keyway_depth,
+    }
+
+
+def helical_gear_drawing_data(values):
+    """Cutting data for a helical gear - normal AND transverse."""
+    geometry = helical_gear_geometry(
+        values['normal_module'], int(values['num_teeth']),
+        values['helix_angle'], values['pressure_angle'],
+        values['profile_shift'])
+    return [
+        ('Normal module mn', f"{values['normal_module']:g}"),
+        ('Teeth z', f"{int(values['num_teeth'])}"),
+        ('Helix angle', f"{values['helix_angle']:g} deg"),
+        ('Hand', str(values['hand']).capitalize()),
+        ('Normal press. angle', f"{values['pressure_angle']:g} deg"),
+        ('Transverse module', f"{geometry['transverse_module']:.4f}"),
+        ('Pitch dia', f"{2 * geometry['pitch_radius']:.2f}"),
+        ('Tip dia', f"{2 * geometry['tip_radius']:.2f}"),
+        ('Root dia', f"{2 * geometry['root_radius']:.2f}"),
+        ('Face width', f"{values['face_width']:g}"),
+        ('Standard', 'ISO 53'),
+    ] + keyway_rows(values)
+
+
+def helical_gear_hatch_radius(values):
+    return helical_gear_geometry(
+        values['normal_module'], int(values['num_teeth']),
+        values['helix_angle'], values['pressure_angle'],
+        values['profile_shift'])['root_radius']
+
+
 def gear_drawing_data(values):
     """ISO 53 spur gear cutting data."""
     module = values['module']

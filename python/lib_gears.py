@@ -268,6 +268,110 @@ def _flank_edge(points):
     return curve.toShape()
 
 
+def _finish_gear_body(body, geometry, module, bore_diameter, hub_diameter,
+                      hub_length, lightening_holes, keyway_width, keyway_depth,
+                      face_width):
+    """
+    Everything a gear blank needs once its teeth exist: hub, lightening
+    holes, bore and keyway.
+
+    Shared by the spur and helical gears, which differ only in how the
+    toothed body is made - one extrudes its transverse profile, the other
+    twists it.
+    """
+    total_length = face_width + hub_length
+    if hub_diameter > 0 and hub_length > 0:
+        body = body.fuse(Part.makeCylinder(hub_diameter / 2.0, total_length))
+
+    if lightening_holes:
+        body = _cut_lightening_holes(body, geometry, module, bore_diameter,
+                                     hub_diameter, lightening_holes, face_width)
+
+    bore = Part.makeCylinder(bore_diameter / 2.0, total_length + 2 * EPS,
+                             FreeCAD.Vector(0, 0, -EPS))
+    if keyway_width > 0 and keyway_depth > 0:
+        bore = bore.fuse(lib_common.keyway_tool(
+            bore_diameter, total_length, width=keyway_width,
+            hub_depth=keyway_depth, origin=FreeCAD.Vector(0, 0, -EPS)))
+    return body.cut(bore)
+
+
+def create_helical_gear(normal_module, num_teeth, helix_angle, face_width,
+                        bore_diameter, hand='right', hub_diameter=0.0,
+                        hub_length=0.0, pressure_angle=20.0, profile_shift=0.0,
+                        lightening_holes=0, keyway_width=0.0, keyway_depth=0.0,
+                        root_fillet_factor=0.38, flank_samples=16):
+    """
+    Involute helical gear to ISO 53.
+
+    The tooth is the same involute as a spur gear's, drawn in the
+    TRANSVERSE plane - see standards.helical_gear_geometry for why that
+    means the transverse module and not the normal one - and then twisted
+    along the face width instead of extruded straight.
+
+    The twist follows from the helix angle: a helix at angle beta on the
+    pitch cylinder advances b axially while turning through
+
+        theta = b * tan(beta) / r_pitch
+
+    and the profile is lofted through enough intermediate sections to
+    follow that rather than shearing linearly between the two ends.
+
+    hand - 'right' or 'left'. A right-hand gear meshes with a left-hand
+    one of the same helix angle on a parallel shaft, so the hand is not
+    cosmetic and belongs on the drawing.
+    """
+    geometry = standards.helical_gear_geometry(
+        normal_module, num_teeth, helix_angle, pressure_angle, profile_shift)
+    transverse_module = geometry['transverse_module']
+
+    if face_width <= 0:
+        raise ValueError("Face width must be positive")
+    if bore_diameter <= 0:
+        raise ValueError("Bore diameter must be positive")
+    if bore_diameter / 2.0 >= geometry['root_radius']:
+        raise ValueError(
+            f"A {bore_diameter:g} mm bore breaks through the tooth roots "
+            f"(root diameter is {2 * geometry['root_radius']:.2f} mm)")
+    if hub_diameter and hub_diameter <= bore_diameter:
+        raise ValueError("Hub diameter must be larger than the bore")
+    if str(hand).lower() not in ('right', 'left'):
+        raise ValueError("hand must be 'right' or 'left'")
+
+    profile = _gear_outline_wire(geometry, transverse_module,
+                                 root_fillet_factor, flank_samples)
+
+    twist = face_width * math.tan(geometry['helix_angle_rad']) \
+        / geometry['pitch_radius']
+    if str(hand).lower() == 'left':
+        twist = -twist
+
+    # One section per few degrees of twist: enough to follow the helix
+    # rather than shear straight between the ends, without lofting
+    # through more wires than the shape needs.
+    sections = max(3, int(abs(math.degrees(twist)) / 4.0) + 2)
+
+    wires = []
+    for index in range(sections):
+        fraction = index / (sections - 1)
+        wire = profile.copy()
+        wire.rotate(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1),
+                    math.degrees(twist * fraction))
+        wire.translate(FreeCAD.Vector(0, 0, face_width * fraction))
+        wires.append(wire)
+
+    body = Part.makeLoft(wires, True, False)
+    if not body.isValid():
+        raise ValueError(
+            "The helical body did not loft cleanly - try a smaller helix "
+            "angle or a narrower face width")
+
+    body = _finish_gear_body(body, geometry, transverse_module, bore_diameter,
+                             hub_diameter, hub_length, lightening_holes,
+                             keyway_width, keyway_depth, face_width)
+    return lib_common.finish(body)
+
+
 def create_involute_spur_gear(module, num_teeth, face_width, bore_diameter,
                               hub_diameter=0.0, hub_length=0.0,
                               pressure_angle=20.0, profile_shift=0.0,
