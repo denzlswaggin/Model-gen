@@ -294,6 +294,27 @@ CATALOG = {
             _e('flange_style', 'Flanges', 'both', ['both', 'one', 'none']),
         ],
     },
+    'sprocket': {
+        'label': 'Roller Chain Sprocket (ISO 606)',
+        'category': 'Gears & Pulleys',
+        'factory': 'lib_sprockets:create_sprocket',
+        'derive': 'standards:derive_sprocket',
+        # sharp=True for the mesh control, not the edges - see core_tools.
+        'sharp': True,
+        'deflection': (0.02, 0.15),
+        'drawing': False,
+        'params': [
+            _e('chain', 'Chain size', '08B',
+               ['05B', '06B', '08B', '10B', '12B', '16B', '20B',
+                '35', '40', '50', '60']),
+            _i('teeth', 'Number of teeth', 19, minimum=7, maximum=240),
+            _i('strands', 'Strands (1 = simplex, 2 = duplex)', 1,
+               minimum=1, maximum=2),
+            _f('bore_diameter', 'Bore diameter', 20.0),
+            _f('hub_diameter', 'Hub diameter (0 = none)', 40.0, minimum=0.0),
+            _f('hub_length', 'Hub protrusion', 15.0, minimum=0.0),
+        ],
+    },
     'v_belt_pulley': {
         'label': 'V-Belt Pulley',
         'category': 'Gears & Pulleys',

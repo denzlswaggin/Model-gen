@@ -187,18 +187,21 @@ def retaining_ring_groove(shaft_diameter, tolerance=0.5):
 #                   plate thickness)
 # B series is the European/British range, A series the ANSI one.
 # --------------------------------------------------------------------------
+# The fifth column is the TRANSVERSE pitch: the centre distance between
+# two strands of a duplex chain, and therefore between the two tooth
+# plates of a duplex sprocket.
 ROLLER_CHAINS = {
-    '05B': (8.000,   5.00,  3.00, 0.8),
-    '06B': (9.525,   6.35,  5.72, 1.3),
-    '08B': (12.700,  8.51,  7.75, 1.6),
-    '10B': (15.875, 10.16,  9.65, 1.7),
-    '12B': (19.050, 12.07, 11.68, 1.8),
-    '16B': (25.400, 15.88, 17.02, 4.0),
-    '20B': (31.750, 19.05, 19.56, 4.5),
-    '35':  (9.525,   5.08,  4.68, 1.3),
-    '40':  (12.700,  7.92,  7.85, 1.5),
-    '50':  (15.875, 10.16,  9.40, 2.0),
-    '60':  (19.050, 11.91, 12.57, 2.4),
+    '05B': (8.000,   5.00,  3.00, 0.8,  5.64),
+    '06B': (9.525,   6.35,  5.72, 1.3, 10.24),
+    '08B': (12.700,  8.51,  7.75, 1.6, 13.92),
+    '10B': (15.875, 10.16,  9.65, 1.7, 16.59),
+    '12B': (19.050, 12.07, 11.68, 1.8, 19.46),
+    '16B': (25.400, 15.88, 17.02, 4.0, 31.88),
+    '20B': (31.750, 19.05, 19.56, 4.5, 36.45),
+    '35':  (9.525,   5.08,  4.68, 1.3, 10.13),
+    '40':  (12.700,  7.92,  7.85, 1.5, 14.38),
+    '50':  (15.875, 10.16,  9.40, 2.0, 18.11),
+    '60':  (19.050, 11.91, 12.57, 2.4, 22.78),
 }
 
 CHAIN_SIZES = list(ROLLER_CHAINS)
@@ -207,7 +210,8 @@ CHAIN_SIZES = list(ROLLER_CHAINS)
 def roller_chain(designation):
     """ISO 606 / ANSI B29.1 chain dimensions."""
     try:
-        pitch, roller_diameter, inner_width, plate_thickness = ROLLER_CHAINS[designation]
+        (pitch, roller_diameter, inner_width, plate_thickness,
+         transverse_pitch) = ROLLER_CHAINS[designation]
     except KeyError:
         raise ValueError(
             f"Unknown chain {designation!r}. Known: {', '.join(CHAIN_SIZES)}"
@@ -217,9 +221,10 @@ def roller_chain(designation):
         'roller_diameter': roller_diameter,
         'inner_width': inner_width,
         'plate_thickness': plate_thickness,
+        'transverse_pitch': transverse_pitch,
         # ISO 606 seating curve: the pocket the roller sits in is cut
         # slightly larger than the roller so the chain can articulate.
-        'seating_radius': 0.505 * roller_diameter,
+        'seating_radius': 0.5025 * roller_diameter + 0.05,
         # Tooth is kept just inside the chain's inner width so the link
         # plates clear the sprocket body.
         'tooth_width': 0.93 * inner_width,
@@ -297,6 +302,140 @@ def pulley_diameters(profile, teeth):
     return {
         'pitch_diameter': pitch_diameter,
         'outside_diameter': pitch_diameter - 2.0 * belt['pld'],
+    }
+
+
+MIN_SPROCKET_TEETH = 7
+
+
+def sprocket_geometry(designation, teeth):
+    """
+    ISO 606 / ANSI B29.1 sprocket tooth space, solved out to the points
+    and centres the profile is drawn from.
+
+    The tooth space is not one curve but three, and they matter for
+    different reasons:
+
+      seating curve  - the pocket the roller actually sits in. Radius is
+                       just over half the roller so the roller beds down
+                       without binding. Subtends 120 - 90/z degrees.
+      working curve  - the flank the roller rides up as the chain
+                       articulates off the sprocket. Much larger radius,
+                       tangent to the seating curve, and it is what stops
+                       a chain climbing the teeth under load.
+      topping curve  - the tooth tip, at the outside diameter.
+
+    Note the tooth tip does NOT reach the top of the roller. The outside
+    diameter p(0.6 + cot(pi/z)) deliberately leaves the roller standing
+    proud, because the chain has to be able to roll off.
+
+    Returned as plain numbers with no FreeCAD anywhere, so the tangency
+    can be checked arithmetically rather than by looking at the solid.
+    """
+    chain = roller_chain(designation)
+    teeth = int(teeth)
+    if teeth < MIN_SPROCKET_TEETH:
+        raise ValueError(
+            f"A roller chain sprocket needs at least {MIN_SPROCKET_TEETH} "
+            f"teeth, got {teeth}"
+        )
+
+    pitch = chain['pitch']
+    roller = chain['roller_diameter']
+
+    half_tooth_angle = math.pi / teeth              # half of one angular pitch
+    pitch_radius = pitch / (2.0 * math.sin(half_tooth_angle))
+    seating_radius = chain['seating_radius']
+    root_radius = pitch_radius - seating_radius
+    outside_radius = pitch * (0.6 + 1.0 / math.tan(half_tooth_angle)) / 2.0
+
+    # Seating curve spans 120 - 90/z degrees, symmetric about the line
+    # from the roller centre to the sprocket axis.
+    seating_half = math.radians(60.0 - 45.0 / teeth)
+
+    # Working curve (tooth flank) radius, ANSI B29.1 maximum profile:
+    #
+    #   F = d1 (0.8 cos(18 - 56/z) + 1.4 cos(17 - 64/z) - 1.3025) - 0.0015 in
+    #
+    # It is roughly 0.8 x the roller diameter and barely moves with tooth
+    # count - about 7.4 down to 6.8 mm across the whole range for 08B.
+    # Worth stating because it is easy to reach for a formula that grows
+    # with z instead; one that goes as z^2 produces a flank so flat that
+    # the tip lands past the tooth centreline and the profile self
+    # intersects above ~38 teeth, which is well inside normal use.
+    working_radius = roller * (
+        0.8 * math.cos(math.radians(18.0 - 56.0 / teeth))
+        + 1.4 * math.cos(math.radians(17.0 - 64.0 / teeth))
+        - 1.3025
+    ) - 0.0381
+
+    # Where the seating curve hands over to the working curve. The roller
+    # centre sits at (pitch_radius, 0); the inward direction from it is
+    # -X, so the handover point is that direction swung by seating_half.
+    handover = (
+        pitch_radius - seating_radius * math.cos(seating_half),
+        seating_radius * math.sin(seating_half),
+    )
+
+    # Working curve centre. Tangency means it lies on the line through
+    # the handover point and the roller centre, working_radius away - on
+    # the same side, so both curves stay concave and the flank continues
+    # the pocket outward instead of kinking back into the tooth.
+    offset = working_radius - seating_radius
+    centre = (
+        pitch_radius + offset * math.cos(seating_half),
+        -offset * math.sin(seating_half),
+    )
+
+    # Tooth tip: where the working curve reaches the outside diameter.
+    distance = math.hypot(*centre)
+    projection = (outside_radius ** 2 + distance ** 2 - working_radius ** 2) / (2.0 * distance)
+    under_root = outside_radius ** 2 - projection ** 2
+    if under_root <= 0:
+        raise ValueError(
+            f"{designation} at {teeth} teeth: the working curve never reaches "
+            f"the outside diameter"
+        )
+    perpendicular = math.sqrt(under_root)
+
+    unit = (centre[0] / distance, centre[1] / distance)
+    normal = (-unit[1], unit[0])
+    tip = (projection * unit[0] + perpendicular * normal[0],
+           projection * unit[1] + perpendicular * normal[1])
+    tip_angle = math.atan2(tip[1], tip[0])
+
+    handover_angle = math.atan2(handover[1], handover[0])
+    if not handover_angle < tip_angle < half_tooth_angle:
+        # Happens on chains whose roller is small for their pitch - among
+        # the tabulated ones only ANSI 35, at 0.53 against 0.60-0.67 for
+        # everything else. The seat is shallow, so the flank runs out of
+        # room and the tooth would overhang its own gap. Every other
+        # chain here is good past 240 teeth.
+        ratio = roller / pitch
+        raise ValueError(
+            f"{designation} at {teeth} teeth is outside the ANSI maximum "
+            f"profile: its roller is small for its pitch (ratio {ratio:.2f}), "
+            f"so the flanks cross before reaching the tip. Use fewer teeth."
+        )
+
+    return {
+        'pitch': pitch,
+        'roller_diameter': roller,
+        'teeth': teeth,
+        'pitch_radius': pitch_radius,
+        'pitch_diameter': 2.0 * pitch_radius,
+        'root_radius': root_radius,
+        'outside_radius': outside_radius,
+        'seating_radius': seating_radius,
+        'seating_half_angle': seating_half,
+        'working_radius': working_radius,
+        'working_centre': centre,
+        'handover': handover,
+        'tip': tip,
+        'tip_angle': tip_angle,
+        'half_tooth_angle': half_tooth_angle,
+        'tooth_width': chain['tooth_width'],
+        'transverse_pitch': chain['transverse_pitch'],
     }
 
 
@@ -619,6 +758,66 @@ def derive_timing_pulley(values):
         'flange_style': style,
         'flange_diameter': flange_diameter,
         'flange_thickness': flange_thickness,
+        'keyway_width': keyway_width,
+        'keyway_depth': keyway_depth,
+    }
+
+
+def derive_sprocket(values):
+    """
+    Expand the sprocket UI parameters.
+
+    The chain designation carries the pitch, the roller and the tooth
+    width; the tooth count does the rest. Nobody specifies a sprocket by
+    its seating curve radius.
+    """
+    chain = str(values['chain']).strip()
+    teeth = int(values['teeth'])
+    strands = int(values['strands'])
+    bore = values['bore_diameter']
+    hub = values['hub_diameter']
+
+    if bore <= 0:
+        raise ValueError("Bore diameter must be positive")
+    if hub > 0 and hub <= bore:
+        raise ValueError(
+            f"Hub diameter {hub:g} must be larger than the bore {bore:g}, "
+            f"or 0 for no hub"
+        )
+    if strands not in (1, 2):
+        raise ValueError("Strands must be 1 (simplex) or 2 (duplex)")
+
+    # Raises readably on a chain/tooth-count pair the profile cannot
+    # carry, before the worker is ever launched.
+    geometry = sprocket_geometry(chain, teeth)
+    root_diameter = 2.0 * geometry['root_radius']
+
+    if bore >= root_diameter:
+        raise ValueError(
+            f"A {bore:g} mm bore breaks through the tooth roots "
+            f"(root diameter is {root_diameter:.2f} mm)"
+        )
+    if hub and hub >= root_diameter:
+        raise ValueError(
+            f"A {hub:g} mm hub would swallow the teeth "
+            f"(root diameter is {root_diameter:.2f} mm)"
+        )
+
+    if bore > _KEY_MIN_SHAFT:
+        key = parallel_key(bore)
+        keyway_width = key['width']
+        keyway_depth = key['hub_depth']    # t2 - this is a hub, not a shaft
+    else:
+        keyway_width = 0.0
+        keyway_depth = 0.0
+
+    return {
+        'chain': chain,
+        'teeth': teeth,
+        'strands': strands,
+        'bore_diameter': bore,
+        'hub_diameter': hub,
+        'hub_length': values['hub_length'],
         'keyway_width': keyway_width,
         'keyway_depth': keyway_depth,
     }

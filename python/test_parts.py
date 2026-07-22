@@ -862,6 +862,146 @@ def test_pulley_derive_hook_catches_it_first():
         raise AssertionError("validate() rejected a good pulley")
 
 
+def test_sprocket_arcs_are_tangent():
+    """
+    The ISO 606 tooth space is three arcs and it lives or dies on them
+    meeting tangentially. Checked as arithmetic - no FreeCAD - because a
+    kink between two arcs still produces a closed wire and a valid solid.
+
+    Two circles are tangent when their centres and the point they share
+    are collinear, so that is what gets asserted rather than merely that
+    the point sits on both.
+    """
+    for chain in standards.CHAIN_SIZES:
+        for teeth in (7, 11, 19, 38):
+            try:
+                g = standards.sprocket_geometry(chain, teeth)
+            except ValueError:
+                continue          # outside this chain's valid range
+
+            seat = (g['pitch_radius'], 0.0)
+            handover = g['handover']
+            working = g['working_centre']
+
+            # Handover sits on the seating circle...
+            close(math.dist(handover, seat), g['seating_radius'],
+                  tolerance=1e-9, what=f'{chain} z={teeth} handover on seat')
+            # ...and on the working circle...
+            close(math.dist(handover, working), g['working_radius'],
+                  tolerance=1e-9, what=f'{chain} z={teeth} handover on flank')
+            # ...and the three are collinear, which is the tangency.
+            cross = ((handover[0] - seat[0]) * (working[1] - seat[1])
+                     - (handover[1] - seat[1]) * (working[0] - seat[0]))
+            close(cross, 0.0, tolerance=1e-7,
+                  what=f'{chain} z={teeth} seat/flank tangency')
+
+            # Tip sits on the working circle and on the outside circle.
+            close(math.dist(g['tip'], working), g['working_radius'],
+                  tolerance=1e-7, what=f'{chain} z={teeth} tip on flank')
+            close(math.hypot(*g['tip']), g['outside_radius'],
+                  tolerance=1e-7, what=f'{chain} z={teeth} tip on OD')
+
+
+def test_sprocket_dimensions_follow_iso_606():
+    for chain in ('06B', '08B', '12B', '40'):
+        for teeth in (11, 19, 38):
+            g = standards.sprocket_geometry(chain, teeth)
+            data = standards.roller_chain(chain)
+            pitch = data['pitch']
+
+            close(g['pitch_diameter'], pitch / math.sin(math.pi / teeth),
+                  tolerance=1e-9, what=f'{chain} z={teeth} pitch diameter')
+            close(2 * g['outside_radius'],
+                  pitch * (0.6 + 1.0 / math.tan(math.pi / teeth)),
+                  tolerance=1e-9, what=f'{chain} z={teeth} outside diameter')
+            close(g['root_radius'], g['pitch_radius'] - g['seating_radius'],
+                  tolerance=1e-9, what=f'{chain} z={teeth} root radius')
+
+            # The tip must stop SHORT of the top of the roller, or the
+            # chain could never roll off the sprocket.
+            roller_top = g['pitch_radius'] + data['roller_diameter'] / 2.0
+            if g['outside_radius'] >= roller_top:
+                raise AssertionError(
+                    f"{chain} z={teeth}: tooth tip reaches over the roller"
+                )
+
+
+def test_sprocket_flank_radius_barely_moves_with_tooth_count():
+    """
+    Guards the formula that was wrong first time round.
+
+    The ANSI B29.1 flank radius is about 0.8 x the roller diameter and
+    nearly independent of tooth count. An earlier version used one that
+    grew as z^2, which flattened the flank until the tip landed past the
+    tooth centreline and the profile self-intersected above ~38 teeth -
+    well inside normal use. If this ratio ever drifts, that is back.
+    """
+    for chain in ('08B', '12B'):
+        roller = standards.roller_chain(chain)['roller_diameter']
+        ratios = [standards.sprocket_geometry(chain, z)['working_radius'] / roller
+                  for z in (7, 19, 76, 200)]
+        for ratio in ratios:
+            if not 0.75 < ratio < 0.95:
+                raise AssertionError(
+                    f"{chain}: flank radius is {ratio:.3f} x the roller, "
+                    f"expected about 0.8"
+                )
+        if max(ratios) - min(ratios) > 0.1:
+            raise AssertionError(
+                f"{chain}: flank radius varies too much with tooth count "
+                f"({min(ratios):.3f} to {max(ratios):.3f})"
+            )
+
+
+def test_sprocket_duplex_spacing():
+    """The two tooth plates must sit exactly a transverse pitch apart."""
+    import lib_sprockets
+    chain, teeth = '08B', 19
+    data = standards.roller_chain(chain)
+    simplex = lib_sprockets.create_sprocket(chain, teeth, strands=1,
+                                            bore_diameter=12.0)
+    duplex = lib_sprockets.create_sprocket(chain, teeth, strands=2,
+                                           bore_diameter=12.0)
+
+    close(simplex.BoundBox.ZLength, data['tooth_width'], tolerance=1e-6,
+          what='simplex width')
+    close(duplex.BoundBox.ZLength,
+          data['transverse_pitch'] + data['tooth_width'], tolerance=1e-6,
+          what='duplex overall width')
+    if duplex.ShapeType != 'Solid':
+        raise AssertionError(f"duplex came out as a {duplex.ShapeType}")
+
+
+def test_sprocket_rejects_bad_geometry():
+    import lib_sprockets
+    expect_raises(ValueError, standards.sprocket_geometry, '08B', 6)
+    expect_raises(ValueError, standards.roller_chain, '07B')
+    # ANSI 35 has an unusually small roller for its pitch, so the ANSI
+    # maximum profile runs out on it. It must say so, not build junk.
+    expect_raises(ValueError, standards.sprocket_geometry, '35', 76)
+    expect_raises(ValueError, lib_sprockets.create_sprocket,
+                  '08B', 19, strands=3, bore_diameter=12.0)
+    expect_raises(ValueError, lib_sprockets.create_sprocket,
+                  '08B', 19, bore_diameter=90.0)
+
+
+def test_sprocket_derive_hook_catches_it_first():
+    import labview_api
+    bad = {
+        'bore through the roots': '08B\n19\n1\n90.0\n0\n0',
+        'hub over the teeth':     '08B\n19\n1\n20.0\n90.0\n15.0',
+        'hub inside the bore':    '08B\n19\n1\n20.0\n12.0\n15.0',
+        'unknown chain':          '07B\n19\n1\n20.0\n40.0\n15.0',
+        'ANSI 35 beyond range':   '35\n120\n1\n20.0\n40.0\n15.0',
+    }
+    for description, values in bad.items():
+        if not labview_api.validate('sprocket', values):
+            raise AssertionError(f"validate() accepted {description}")
+
+    if labview_api.validate('sprocket', '08B\n19\n1\n20.0\n40.0\n15.0'):
+        raise AssertionError("validate() rejected a good sprocket")
+
+
 def test_every_part_builds():
     """
     The real regression net: build every catalog entry at its defaults
@@ -918,6 +1058,10 @@ CATALOG_TESTS = [
     test_pulley_groove_solves_back_to_its_inputs,
     test_pulley_land_guard,
     test_pulley_derive_hook_catches_it_first,
+    test_sprocket_arcs_are_tangent,
+    test_sprocket_dimensions_follow_iso_606,
+    test_sprocket_flank_radius_barely_moves_with_tooth_count,
+    test_sprocket_derive_hook_catches_it_first,
 ]
 
 GEOMETRY_TESTS = [
@@ -943,6 +1087,8 @@ GEOMETRY_TESTS = [
     test_pulley_tooth_count_and_depth,
     test_pulley_flange_styles,
     test_pulley_rejects_bad_geometry,
+    test_sprocket_duplex_spacing,
+    test_sprocket_rejects_bad_geometry,
     test_every_part_builds,
 ]
 

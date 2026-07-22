@@ -2,9 +2,12 @@
 
 Planned direction for the part catalog, agreed 2026-07-22.
 
-**Progress:** Phase 0 complete. Phase 1 parts 1 (involute spur gear), 2
-(stepped shaft) and 3 (timing belt pulley) complete. Next up is part 4,
-the roller chain sprocket.
+**Progress:** Phase 0 and **all of Phase 1 complete** — involute spur
+gear, stepped shaft, timing belt pulley, roller chain sprocket. The
+catalog is at 14 parts. Next work would come from the Deferred section
+below; the two standouts are routing the remaining parts' drawings
+(still a silent no-op) and completing the power-transmission set with a
+helical gear and a rack, both of which reuse the involute work.
 
 ## Why this direction
 
@@ -255,7 +258,37 @@ construction — seating curve (≈ `0.505·d1` plus allowance), working curve,
 topping curve. Tooth width ≈ `0.93·b1` for a single strand, chamfered.
 
 **Difficulty: high**, but fully specified by the standard — transcription,
-not invention.
+not invention. — **DONE.** `lib_sprockets.create_sprocket`, derive hook
+`standards.derive_sprocket`. Simplex and duplex, 7 teeth upward.
+
+"Transcription, not invention" was right, and transcribing it from
+memory was the risk. The first version used a working-curve radius of
+`0.008·d1·(z² + 180)`. Growing as z² flattens the flank until the tip
+lands past the tooth centreline, so the profile self-intersected above
+**~38 teeth** — well inside normal use, and 60- to 114-tooth sprockets
+are ordinary. The correct ANSI B29.1 flank radius is
+
+```
+F = d1·(0.8·cos(18 − 56/z) + 1.4·cos(17 − 64/z) − 1.3025) − 0.0015 in
+```
+
+which is about 0.8 × the roller diameter and barely moves with tooth
+count — 7.38 down to 6.82 mm for 08B across the whole range. A test
+pins that ratio to 0.75–0.95 specifically so the z² form cannot come
+back.
+
+**Known boundary:** ANSI **35** is limited to 38 teeth. Its roller is
+small for its pitch (0.53, against 0.60–0.67 for every other tabulated
+chain), the seat is correspondingly shallow, and the ANSI maximum
+profile runs out — the tooth would overhang its own gap. Every other
+chain builds past 240 teeth. The error names the ratio and says to use
+fewer teeth rather than failing obscurely.
+
+Tangency is asserted as arithmetic, not by looking at the solid: two
+circles are tangent when their centres and the shared point are
+collinear, so that cross product is what the test checks. A kink between
+two arcs still closes into a valid wire and a valid solid, so the shape
+being buildable proves nothing here.
 
 ---
 
