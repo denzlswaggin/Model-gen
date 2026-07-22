@@ -24,6 +24,9 @@ __pycache__/
 *.aliases
 .*.UserState/
 
+# Scratch VI used for poking at subVIs by hand, not part of the app.
+Test.vi
+
 # LabVIEW build artifacts and recovery files
 builds/
 *.lvbuild

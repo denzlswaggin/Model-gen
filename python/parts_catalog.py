@@ -211,16 +211,29 @@ CATALOG = {
         ],
     },
     'spur_gear': {
-        'label': 'Spur Gear',
+        'label': 'Involute Spur Gear (ISO 53)',
         'category': 'Gears & Pulleys',
-        'factory': 'lib_gears:create_spur_gear',
+        'factory': 'lib_gears:create_involute_spur_gear',
+        'derive': 'standards:derive_spur_gear',
         'sharp': True,
         'drawing': False,
+        # Involute flanks are curved, so the sharp default meshes them very
+        # finely - a high tooth count runs to megabytes and the LabVIEW 3D
+        # preview crawls. This keeps a 100-tooth gear readable and small.
+        'deflection': (0.02, 0.15),
         'params': [
             _f('module', 'Module (tooth size)', 2.0),
-            _i('num_teeth', 'Number of teeth', 24, minimum=3, maximum=500),
-            _f('thickness', 'Thickness', 10.0),
-            _f('bore_diameter', 'Bore diameter', 10.0, minimum=0.0),
+            _i('num_teeth', 'Number of teeth', 24, minimum=6, maximum=200),
+            _f('face_width', 'Face width', 10.0),
+            _f('bore_diameter', 'Bore diameter', 10.0),
+            _f('hub_diameter', 'Hub diameter (0 = none)', 20.0, minimum=0.0),
+            _f('hub_length', 'Hub protrusion', 8.0, minimum=0.0),
+            _f('pressure_angle', 'Pressure angle', 20.0, unit='deg',
+               minimum=10.0, maximum=30.0),
+            _f('profile_shift', 'Profile shift x (modules)', 0.0,
+               unit='', minimum=-1.0, maximum=1.0),
+            _i('lightening_holes', 'Lightening holes (0 = none)', 0,
+               minimum=0, maximum=24),
         ],
     },
     'v_belt_pulley': {

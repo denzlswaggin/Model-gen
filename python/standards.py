@@ -366,6 +366,95 @@ def gear_geometry(module, teeth, pressure_angle=20.0, profile_shift=0.0,
     }
 
 
+# --------------------------------------------------------------------------
+# Derive hooks
+#
+# These turn the handful of parameters the LabVIEW UI collects into the
+# full keyword argument set a geometry function takes. Registered on a
+# catalog entry as 'derive'; see parts_catalog.resolve_args.
+#
+# They run inside labview_api.validate as well as inside the worker, which
+# is why they must stay FreeCAD-free, and why raising ValueError with a
+# readable message here is what puts a useful sentence in the LabVIEW
+# error dialog before FreeCAD is ever launched.
+# --------------------------------------------------------------------------
+
+def derive_spur_gear(values):
+    """
+    Expand the spur gear UI parameters.
+
+    The keyway is the interesting part: the user gives a bore diameter and
+    DIN 6885 decides the key, instead of the user typing a width and a
+    depth by hand and nothing checking they match the shaft - which is
+    exactly what create_v_belt_pulley still makes them do.
+
+    A bore at or below the smallest keyed shaft in DIN 6885 gets no
+    keyway rather than an error, so small gears still build.
+    """
+    bore = values['bore_diameter']
+    hub = values['hub_diameter']
+
+    if bore <= 0:
+        raise ValueError("Bore diameter must be positive")
+    if hub > 0 and hub <= bore:
+        raise ValueError(
+            f"Hub diameter {hub:g} must be larger than the bore {bore:g}, "
+            f"or 0 for no hub"
+        )
+
+    if bore > _KEY_MIN_SHAFT:
+        key = parallel_key(bore)
+        keyway_width = key['width']
+        keyway_depth = key['hub_depth']
+    else:
+        keyway_width = 0.0
+        keyway_depth = 0.0
+
+    # Everything below is checked HERE rather than in the geometry
+    # function, because this hook also runs inside labview_api.validate.
+    # A check that lives only in the factory never reaches the dialog:
+    # the user gets a FreeCAD traceback after the worker launches instead
+    # of a sentence before it does. The factory repeats them anyway, so
+    # calling it directly is still safe.
+    geometry = gear_geometry(values['module'], int(values['num_teeth']),
+                             values['pressure_angle'], values['profile_shift'])
+    root_diameter = 2.0 * geometry['root_radius']
+
+    tip_half_angle = (geometry['half_thickness_base']
+                      - involute(math.acos(min(
+                          geometry['base_radius'] / geometry['tip_radius'], 1.0))))
+    if tip_half_angle <= 0:
+        raise ValueError(
+            f"{int(values['num_teeth'])} teeth at {geometry['pressure_angle_rad'] * 180 / math.pi:g} "
+            f"degrees gives a pointed tooth - reduce the profile shift or add teeth"
+        )
+
+    if bore >= root_diameter:
+        raise ValueError(
+            f"A {bore:g} mm bore breaks through the tooth roots "
+            f"(root diameter is {root_diameter:.2f} mm)"
+        )
+    if hub >= root_diameter:
+        raise ValueError(
+            f"A {hub:g} mm hub would swallow the teeth "
+            f"(root diameter is {root_diameter:.2f} mm)"
+        )
+
+    return {
+        'module': values['module'],
+        'num_teeth': int(values['num_teeth']),
+        'face_width': values['face_width'],
+        'bore_diameter': bore,
+        'hub_diameter': hub,
+        'hub_length': values['hub_length'],
+        'pressure_angle': values['pressure_angle'],
+        'profile_shift': values['profile_shift'],
+        'lightening_holes': int(values['lightening_holes']),
+        'keyway_width': keyway_width,
+        'keyway_depth': keyway_depth,
+    }
+
+
 if __name__ == '__main__':
     # Sanity print - no FreeCAD needed, so this runs under any CPython.
     print(f"{len(METRIC_THREADS)} thread sizes, {len(PARALLEL_KEYS)} key bands, "

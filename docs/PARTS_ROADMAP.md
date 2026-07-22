@@ -1,8 +1,9 @@
 # Parts Roadmap — Power Transmission
 
-Planned direction for the part catalog, agreed 2026-07-22. Nothing here is
-built yet; this document exists so the design decisions are settled before
-any geometry gets cut.
+Planned direction for the part catalog, agreed 2026-07-22.
+
+**Progress:** Phase 0 complete. Phase 1 part 1 (involute spur gear)
+complete. Next up is part 2, the stepped shaft.
 
 ## Why this direction
 
@@ -144,7 +145,25 @@ Construction:
 pressure angle, profile shift `x`, lightening-hole count.
 *Derived:* keyway width/depth from bore (DIN 6885), root fillet factor.
 
-**Difficulty: high.**
+**Difficulty: high.** — **DONE.** `lib_gears.create_involute_spur_gear`,
+derive hook `standards.derive_spur_gear`. Builds z=8 through z=127.
+
+Two things the implementation settled that the plan had wrong:
+
+- **The root fillet radius is not a free parameter.** The involute leaves
+  the base circle *radially* (its derivative `rb·t·(cos t, sin t)` vanishes
+  at `t=0`), so a fillet tangent to both the flank and the root circle has
+  its radius forced by the tangency condition:
+  `rho = (rb² − rr²) / (2·rr)`. Closed form, no numerics — but not a knob.
+  `root_fillet_factor` therefore only applies above ~41 teeth, where the
+  base circle sinks inside the root circle and the flank start has to be
+  lifted to leave room for a fillet at all.
+- **Below ~41 teeth the fillets from adjacent teeth collide, and that is
+  correct.** A real gear with a deep dedendum relative to its tooth
+  spacing has a *full fillet root* — no flat between the teeth at all.
+  The first implementation raised an error here, which rejected z=17 at
+  x=0: the single most standard gear there is. Now the two fillets are
+  trimmed where they cross the gap centreline and the root arc is dropped.
 
 ### 2. Stepped shaft — supersedes `hridel`
 
@@ -240,7 +259,18 @@ cable-gland holes.
 A ball bearing or a two-half coupling is genuinely several separate solids,
 but `export_model` assumes one sewn shape and `python/CLAUDE.md` mandates
 `sewShape()`. Multi-body parts need a compound path through the exporter.
-This is entangled with the open Shell-vs-Solid question — every part
-currently exports as a `Shell` rather than a `Solid`, which STEP consumers
-doing CAM or FEA would rather not see. Settle both together, before the
-first multi-body part.
+Settle this before the first multi-body part.
+
+**Shell-vs-Solid: half resolved.** `lib_common.finish()` now promotes a
+closed shell back to a `Solid`, so anything built through it is a proper
+solid. This turned out not to be cosmetic: `sewShape()` leaves a shell,
+OCC still reports a plausible `Volume` for it, but intersecting one
+returns an *empty compound* — which is how it was found, when a test that
+counted gear teeth by slicing at the pitch circle got zero. STEP consumers
+doing CAM or FEA reject shells for the same reason.
+
+Only the gear goes through `finish()` so far. The other ten parts still
+call `sewShape()` / `removeSplitter()` inline and still export as shells.
+Routing them through `finish()` is a small, mechanical change — worth
+doing, but it touches every part, so it wants its own commit and its own
+run of `test_parts.py`.

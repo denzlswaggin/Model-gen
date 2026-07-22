@@ -381,6 +381,154 @@ def test_involute_flank():
                   22.55, 20.0, 22.0)
 
 
+def test_finish_returns_a_solid():
+    """
+    finish() must hand back a Solid, not the Shell sewShape() leaves.
+
+    A closed shell reports a plausible Volume, so this is invisible until
+    something downstream tries to cut or intersect the part and silently
+    gets an empty compound back. Guarding it here because the symptom
+    always shows up somewhere else.
+    """
+    import lib_gears
+    shape = lib_gears.create_involute_spur_gear(2.0, 24, 10.0, 6.0)
+    if shape.ShapeType != 'Solid':
+        raise AssertionError(f"expected a Solid, got a {shape.ShapeType}")
+    if not shape.Solids:
+        raise AssertionError("shape reports no solids")
+
+    # The property that actually matters: booleans still work on it.
+    probe = Part.makeCylinder(5.0, 50.0, FreeCAD.Vector(0, 0, -10))
+    if not shape.common(probe).Solids:
+        raise AssertionError("intersecting the finished part gives no solid")
+
+
+def test_involute_gear_across_tooth_counts():
+    """
+    Sweep the tooth count across the transition that breaks naive gear
+    code. Below about 41 teeth the base circle sits OUTSIDE the root
+    circle and the root is all fillet; above it the base circle sinks
+    inside and a flat root appears. Both sides, and the changeover, have
+    to build.
+    """
+    import lib_gears
+    cases = [(8, 0.5), (12, 0.3), (17, 0.0), (24, 0.0),
+             (41, 0.0), (42, 0.0), (60, 0.0), (127, 0.0)]
+    for teeth, shift in cases:
+        shape = lib_gears.create_involute_spur_gear(
+            2.0, teeth, 10.0, 6.0, profile_shift=shift)
+        if not shape.isValid():
+            raise AssertionError(f"z={teeth} x={shift}: invalid shape")
+        if shape.Volume <= 0:
+            raise AssertionError(f"z={teeth} x={shift}: no volume")
+
+
+def test_involute_gear_dimensions():
+    """
+    The gear must actually come out the size the standard says, not just
+    be a valid solid. Tip and root diameters are read back off the shape.
+    """
+    import lib_gears
+    module, teeth = 2.0, 24
+    geometry = standards.gear_geometry(module, teeth)
+    shape = lib_gears.create_involute_spur_gear(module, teeth, 10.0, 6.0)
+
+    box = shape.BoundBox
+    close(box.XLength / 2.0, geometry['tip_radius'], tolerance=0.02,
+          what='tip radius from bounding box')
+    close(box.ZLength, 10.0, tolerance=1e-6, what='face width')
+
+    # Teeth above the pitch circle roughly fill the gaps below it, so the
+    # gear's volume lands within a couple of percent of a plain disc at
+    # the pitch radius. This is what catches a profile that is valid but
+    # the wrong size - a bounding box alone would not.
+    disc = math.pi * geometry['pitch_radius'] ** 2 * 10.0
+    bore = math.pi * 3.0 ** 2 * 10.0
+    ratio = shape.Volume / (disc - bore)
+    if not 0.96 < ratio < 1.04:
+        raise AssertionError(
+            f"gear volume is {ratio:.3f} of the equivalent pitch-circle "
+            f"disc, expected about 1.0"
+        )
+
+
+def test_involute_gear_tooth_count():
+    """
+    Count the teeth on the finished solid rather than trusting the loop.
+    A gear whose profile is built one angular pitch at a time can close
+    into a valid shape while having laid down the wrong number of them.
+    """
+    import lib_gears
+    for teeth in (17, 24, 60):
+        shape = lib_gears.create_involute_spur_gear(2.0, teeth, 5.0, 6.0)
+        geometry = standards.gear_geometry(2.0, teeth)
+
+        # Slice at the pitch circle: one solid lump of material per tooth.
+        section = shape.common(
+            Part.makeCylinder(geometry['pitch_radius'], 5.0).cut(
+                Part.makeCylinder(geometry['pitch_radius'] - 0.05, 5.0)))
+        found = len(section.Solids)
+        if found != teeth:
+            raise AssertionError(f"expected {teeth} teeth, found {found}")
+
+
+def test_involute_gear_rejects_bad_geometry():
+    import lib_gears
+    # Bore through the tooth roots.
+    expect_raises(ValueError, lib_gears.create_involute_spur_gear,
+                  2.0, 24, 10.0, 45.0)
+    # Hub smaller than the bore it surrounds.
+    expect_raises(ValueError, lib_gears.create_involute_spur_gear,
+                  2.0, 24, 10.0, 10.0, hub_diameter=8.0)
+    expect_raises(ValueError, lib_gears.create_involute_spur_gear,
+                  2.0, 24, 0.0, 10.0)
+
+
+def test_gear_derive_hook_catches_it_first():
+    """
+    Every geometry error the user can cause must be reachable from
+    validate(), which runs the derive hook but never FreeCAD. If a check
+    exists only in the factory, LabVIEW shows a traceback after launching
+    the worker instead of a sentence before it.
+    """
+    import labview_api
+    bad = {
+        'bore through the roots': '2.0\n24\n10.0\n45.0\n0\n0\n20.0\n0.0\n0',
+        'hub over the teeth':     '2.0\n24\n10.0\n10.0\n60.0\n8.0\n20.0\n0.0\n0',
+        'hub inside the bore':    '2.0\n24\n10.0\n10.0\n8.0\n8.0\n20.0\n0.0\n0',
+        'pointed tooth':          '2.0\n8\n10.0\n6.0\n0\n0\n20.0\n1.0\n0',
+    }
+    for description, values in bad.items():
+        if not labview_api.validate('spur_gear', values):
+            raise AssertionError(f"validate() accepted {description}")
+
+    good = '2.0\n24\n10.0\n10.0\n20.0\n8.0\n20.0\n0.0\n6'
+    problem = labview_api.validate('spur_gear', good)
+    if problem:
+        raise AssertionError(f"validate() rejected a good gear: {problem}")
+
+
+def test_gear_keyway_comes_from_the_standard():
+    """The bore alone should decide the key, per DIN 6885."""
+    derived = standards.derive_spur_gear({
+        'module': 2.0, 'num_teeth': 24, 'face_width': 10.0,
+        'bore_diameter': 25.0, 'hub_diameter': 40.0, 'hub_length': 8.0,
+        'pressure_angle': 20.0, 'profile_shift': 0.0, 'lightening_holes': 0,
+    })
+    close(derived['keyway_width'], 8.0, what='keyway width for a 25 mm bore')
+    close(derived['keyway_depth'], 3.3, what='keyway depth for a 25 mm bore')
+
+    # Too small to key: no keyway rather than an error, so small gears
+    # still build.
+    small = dict(derived, bore_diameter=5.0, hub_diameter=10.0)
+    small = standards.derive_spur_gear({
+        'module': 1.0, 'num_teeth': 24, 'face_width': 5.0,
+        'bore_diameter': 5.0, 'hub_diameter': 10.0, 'hub_length': 4.0,
+        'pressure_angle': 20.0, 'profile_shift': 0.0, 'lightening_holes': 0,
+    })
+    close(small['keyway_width'], 0.0, what='keyway on an unkeyable bore')
+
+
 def test_every_part_builds():
     """
     The real regression net: build every catalog entry at its defaults
@@ -417,6 +565,8 @@ CATALOG_TESTS = [
     test_derive_hook_contract,
     test_mesh_settings,
     test_labview_api_is_freecad_free,
+    test_gear_derive_hook_catches_it_first,
+    test_gear_keyway_comes_from_the_standard,
 ]
 
 GEOMETRY_TESTS = [
@@ -427,6 +577,11 @@ GEOMETRY_TESTS = [
     test_keyway_from_standard,
     test_chamfer_tool,
     test_involute_flank,
+    test_finish_returns_a_solid,
+    test_involute_gear_across_tooth_counts,
+    test_involute_gear_dimensions,
+    test_involute_gear_tooth_count,
+    test_involute_gear_rejects_bad_geometry,
     test_every_part_builds,
 ]
 

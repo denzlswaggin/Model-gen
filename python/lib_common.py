@@ -340,14 +340,26 @@ def rotated(shape, angle_rad, axis=None, centre=None):
 def finish(shape, tolerance=1e-6):
     """
     The closing ritual every part in this project ends with, in one place:
-    sew the faces, drop the seams booleans leave behind, fix small gaps.
+    sew the faces, drop the seams booleans leave behind, fix small gaps,
+    and promote the result back to a SOLID.
 
-    Note sewShape() leaves a Shell, not a Solid - see the open question at
-    the end of docs/PARTS_ROADMAP.md. Left as-is so this changes nothing
-    about existing exports; when it is settled, it gets settled here once
-    for every part instead of in eleven geometry functions.
+    That last step is the one the older parts are missing. sewShape()
+    returns a Shell - a closed bag of faces with nothing declaring the
+    inside to be material. OCC will still report a Volume for it, so it
+    looks fine, but it is not: cutting or intersecting a shell yields an
+    empty compound, STEP consumers doing CAM or FEA reject it, and the
+    failure surfaces far away from the part that caused it.
+
+    Promotion is conditional. A shell that did not close is left alone
+    rather than forced into an invalid solid, because a caller can see
+    and report an open shell, whereas a broken solid propagates.
     """
     shape.sewShape()
     shape = shape.removeSplitter()
     shape.fix(tolerance, tolerance, tolerance)
+
+    if shape.ShapeType == 'Shell' and shape.isClosed():
+        solid = Part.Solid(shape)
+        if solid.isValid():
+            return solid
     return shape
