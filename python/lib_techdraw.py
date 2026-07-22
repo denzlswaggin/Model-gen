@@ -309,9 +309,12 @@ def _circle_radii(edges):
             is_closed = False
         seen[key] = (count + 1, closed or is_closed)
 
-    radii = [((cx, cy), radius)
-             for (cx, cy, radius), (count, closed) in seen.items()
-             if closed or count >= 3]
+    # Everything is returned with its arc count; the caller decides how
+    # strict to be. A bore broken by a keyway is one or two arcs, so a
+    # blanket "closed, or three arcs" rule drops the single most
+    # important feature on a keyed gear.
+    radii = [((cx, cy), radius, count, closed)
+             for (cx, cy, radius), (count, closed) in seen.items()]
     return sorted(radii, key=lambda item: -item[1])
 
 
@@ -400,6 +403,86 @@ def _diameter_dimension(cx, cy, radius, text, angle_deg=45.0, reach=9.0):
     ])
 
 
+def _surface_finish(x, y, ra, machined=True, size=1.0):
+    """
+    ISO 1302 surface finish symbol: the open V, with a bar across it when
+    material removal is required, and the Ra value on its tail.
+
+    Placed on the feature rather than only in the notes, because a
+    general roughness applies to everything unmarked - saying a bore is
+    Ra 1.6 needs the symbol at the bore.
+    """
+    s = size
+    apex_x, apex_y = x, y
+    left_x, left_y = x - 3.0 * s, y - 5.2 * s
+    right_x, right_y = x + 6.0 * s, y - 10.4 * s
+    tail = 9.0 * s
+
+    parts = [f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
+             f'<path d="M {left_x:.2f},{left_y:.2f} L {apex_x:.2f},{apex_y:.2f} '
+             f'L {right_x:.2f},{right_y:.2f} L {right_x + tail:.2f},{right_y:.2f}" />']
+    if machined:
+        # The bar closes the V into a triangle: material removal REQUIRED,
+        # as opposed to the open V which permits any process.
+        bar_y = left_y
+        bar_x = apex_x + (bar_y - apex_y) / (right_y - apex_y) * (right_x - apex_x)
+        parts.append(f'<path d="M {left_x:.2f},{bar_y:.2f} L {bar_x:.2f},{bar_y:.2f}" />')
+    parts.append('</g>')
+    parts.append(_dim_text(right_x + tail / 2.0, right_y - 1.0 * s,
+                           f"Ra {ra:g}", anchor='middle'))
+    return ''.join(parts)
+
+
+def _datum_label(x, y, letter, size=1.0):
+    """
+    ISO 1101 datum feature symbol - the filled triangle and lettered box
+    that a control frame refers back to.
+    """
+    s = size
+    box = 4.4 * s
+    return ''.join([
+        f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
+        f'<path d="M {x:.2f},{y:.2f} L {x:.2f},{y + 4.0 * s:.2f}" />',
+        f'<rect x="{x - box / 2:.2f}" y="{y + 4.0 * s:.2f}" '
+        f'width="{box:.2f}" height="{box:.2f}" />',
+        '</g>',
+        f'<polygon points="{x:.2f},{y:.2f} {x - 1.6 * s:.2f},{y - 2.8 * s:.2f} '
+        f'{x + 1.6 * s:.2f},{y - 2.8 * s:.2f}" fill="#000000" stroke="none" />',
+        _dim_text(x, y + 4.0 * s + box - 1.1 * s, letter, anchor='middle'),
+    ])
+
+
+def _control_frame(x, y, characteristic, tolerance, datum, size=1.0):
+    """
+    ISO 1101 feature control frame: |characteristic|tolerance|datum|.
+
+    For these parts the one that matters is circular runout of the teeth
+    with respect to the bore axis. A gear cut true but bored off-centre
+    still runs out, and no amount of general tolerance says how much is
+    allowed.
+    """
+    s = size
+    height = 5.0 * s
+    cells = [2.0, 1.0, 1.0]
+    widths = [5.0 * s, 10.0 * s, 5.0 * s]
+    parts = [f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">']
+    left = x
+    for width in widths:
+        parts.append(f'<rect x="{left:.2f}" y="{y:.2f}" '
+                     f'width="{width:.2f}" height="{height:.2f}" />')
+        left += width
+    parts.append('</g>')
+
+    middle_y = y + height - 1.5 * s
+    parts.append(_dim_text(x + widths[0] / 2, middle_y, characteristic,
+                           anchor='middle'))
+    parts.append(_dim_text(x + widths[0] + widths[1] / 2, middle_y, tolerance,
+                           anchor='middle'))
+    parts.append(_dim_text(x + widths[0] + widths[1] + widths[2] / 2, middle_y,
+                           datum, anchor='middle'))
+    return ''.join(parts)
+
+
 def _format_dimension(value):
     """Dimension values to one decimal, trailing zero dropped."""
     text = f"{value:.1f}"
@@ -444,8 +527,34 @@ def _is_controlling(diameter, values, tolerance=0.05):
     return any(abs(diameter - value) <= tolerance for value in values)
 
 
+def _fit_index(params, fits):
+    """
+    {rounded value: ISO 286 class} for the parameters that have a fit.
+
+    Keyed by VALUE rather than by name because a dimension is recovered
+    from the projected geometry, which knows what size a feature is and
+    not which parameter it came from. A bore measured at 20.0 finds the
+    H7 that bore_diameter declared.
+    """
+    if not fits:
+        return {}
+    index = {}
+    for name, fit_class in fits.items():
+        value = params.get(name)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            index[round(float(value), 3)] = fit_class
+    return index
+
+
+def _fit_for(value, index, tolerance=0.05):
+    for known, fit_class in index.items():
+        if abs(value - known) <= tolerance:
+            return fit_class
+    return None
+
+
 def _view_dimensions(name, measurement, circles, cell, scale, is_round,
-                     values=()):
+                     values=(), fit_index=None, runout=None):
     """
     Dimensions for one view, in page coordinates.
 
@@ -477,10 +586,15 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     # Skipped on the axial view of a round part, where it would repeat
     # the diameter the front view already gives. A dimension stated twice
     # is a dimension that can disagree with itself.
+    fit_index = fit_index or {}
+
     if not (is_round and name == 'TopView'):
         width_text = _format_dimension(width)
+        overall_fit = _fit_for(width, fit_index) if is_round else None
         if is_round:
             width_text = DIAMETER + width_text
+        if overall_fit:
+            width_text += ' ' + overall_fit
         pieces.append(_horizontal_dimension(left, right, bottom, bottom + 5.5,
                                             width_text))
 
@@ -496,6 +610,14 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
         pieces.append(_vertical_dimension(top, bottom, left, left - 5.5,
                                           _format_dimension(height)))
 
+    # Circular runout of the working surfaces about the bore axis. A gear
+    # cut perfectly but bored off centre still runs out, and ISO 2768 has
+    # nothing to say about it - it needs its own control frame.
+    if runout and name == 'TopView':
+        pieces.append(_control_frame(
+            middle_x + half_w * 0.30, bottom + 8.5,
+            '↗', str(runout), 'A', size=0.85))
+
     # Diameters: the largest bore or boss, and the smallest, which is
     # almost always the shaft bore and the one that matters for fit.
     if circles:
@@ -505,9 +627,17 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
         # about 2 mm of printed circle, which is still legible - the
         # earlier 2.0 quietly dropped an 18 mm bolt hole from a 250 mm
         # flange purely because the sheet was at 1:5.
-        candidates = [(centre, radius) for centre, radius in circles
-                      if radius * scale >= 1.0
-                      and abs(2.0 * radius - width) > 0.01]
+        # Strict for the general pick - a lone arc is usually a fillet -
+        # but permissive for anything carrying a fit, because a fit means
+        # the feature mates with something and must be dimensioned
+        # whatever shape its projection happens to take.
+        candidates = []
+        for centre, radius, count, closed in circles:
+            if radius * scale < 1.0 or abs(2.0 * radius - width) <= 0.01:
+                continue
+            fitted = _fit_for(2.0 * radius, fit_index) is not None
+            if closed or count >= 3 or fitted:
+                candidates.append((centre, radius))
 
         # Prefer diameters the part was actually specified with. Falling
         # back to all of them keeps parts whose features are computed
@@ -517,17 +647,46 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
                        if _is_controlling(2.0 * item[1], values)]
         chosen = controlling or candidates
 
-        picks = chosen[:1]
-        if len(chosen) > 1:
-            picks.append(chosen[-1])
+        # Anything carrying a fit is dimensioned no matter what else is
+        # on the view. A fit is a declaration that the feature mates with
+        # something, so leaving it off is not an option - the gear's bore
+        # was being dropped in favour of its tip and root circles, which
+        # is exactly backwards: the bore is the feature that has to be
+        # machined to a class, the tip diameter is reference.
+        must = [item for item in candidates
+                if _fit_for(2.0 * item[1], fit_index)]
+
+        picks = list(must)
+        for item in chosen:
+            if len(picks) >= 3:
+                break
+            if not any(abs(item[1] - kept[1]) < 1e-6 for kept in picks):
+                picks.append(item)
 
         for index, ((mx, my), radius) in enumerate(picks):
             page_x = middle_x + (mx - centre_x) * scale
             page_y = middle_y - (my - centre_y) * scale
+            diameter = radius * 2.0
+            text = DIAMETER + _format_dimension(diameter)
+            fit_class = _fit_for(diameter, fit_index)
+            if fit_class:
+                # A mating feature cannot fall back on ISO 2768; without
+                # its own class a machinist has nothing to work to.
+                text += ' ' + fit_class
             pieces.append(_diameter_dimension(
-                page_x, page_y, radius * scale,
-                DIAMETER + _format_dimension(radius * 2.0),
-                angle_deg=45.0 if index == 0 else 215.0))
+                page_x, page_y, radius * scale, text,
+                angle_deg=(45.0, 215.0, 135.0)[index % 3]))
+
+            if fit_class:
+                # A fitted bore is a functional surface: it gets its own
+                # roughness and becomes the datum everything else is
+                # measured from.
+                pieces.append(_surface_finish(
+                    page_x + radius * scale * 0.7,
+                    page_y + radius * scale * 0.7,
+                    standards.roughness('bore'), size=0.55))
+                pieces.append(_datum_label(
+                    page_x, page_y + radius * scale, 'A', size=0.9))
 
     return ''.join(pieces)
 
@@ -749,7 +908,8 @@ def _fit_scale(measurements, cells=None):
 
 def _svg_sheet(template_text, placed, lines, scale, scale_label,
                cells=None, table_rows=None, title=None, material='Steel',
-               is_round=False, values=(), scales=None, fields=None):
+               is_round=False, values=(), scales=None, fields=None,
+               fit_index=None, runout=None):
     """
     Drop the projected views and the annotation into the template.
 
@@ -777,7 +937,7 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
         # Dimensions go on OUTSIDE that group, in page units, so the text
         # and arrowheads keep their size whatever the drawing scale is.
         dims = _view_dimensions(name, measurement, circles, cells[name],
-                                scale, is_round, values)
+                                scale, is_round, values, fit_index, runout)
         if dims:
             body.append(f'<g>{dims}</g>')
 
@@ -802,6 +962,11 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
     if table_rows:
         body.append(_data_table(table_rows, TABLE_BOX))
 
+    # General roughness, stated once for everything not marked otherwise.
+    general = standards.roughness('general')
+    body.append(_surface_finish(92.0, 168.0, general, size=0.7))
+    body.append(_dim_text(112.0, 168.0, '(  )', anchor='middle'))
+
     sheet = _fill_template(template_text, fields or {})
 
     insert_at = sheet.rfind('</svg>')
@@ -814,7 +979,7 @@ def create_drawing(shape, part_type, params, output_dir,
                    material="Steel", thread_note=None, template=None,
                    close_document=True, table_rows=None, title=None,
                    drawn_by=None, approved_by='', company=None,
-                   revision='A', issue_date=None):
+                   revision='A', issue_date=None, fits=None, runout=None):
     """
     Build a drawing of 'shape' and write it out as SVG and DXF.
 
@@ -984,7 +1149,8 @@ def create_drawing(shape, part_type, params, output_dir,
                 cells=cells, table_rows=table_rows, title=title,
                 material=material, is_round=is_round,
                 values=_parameter_values(params), scales=scales,
-                fields=fields))
+                fields=fields, fit_index=_fit_index(params, fits),
+                runout=runout))
 
         return {'svg': svg_path, 'dxf': dxf_path, 'scale': scale_label,
                 'fields': fields}

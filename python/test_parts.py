@@ -1535,6 +1535,118 @@ def test_mass_needs_a_known_material():
           what='1 litre of steel in kg')
 
 
+def _drawing_for(part_id, output):
+    """Build one part's drawing the way the worker does."""
+    import lib_techdraw
+    spec = parts_catalog.get_part(part_id)
+    raw = [str(p['default']) for p in spec['params']]
+    args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+    shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+    table = spec.get('data_table')
+    note = spec.get('thread_note')
+    written = lib_techdraw.create_drawing(
+        shape, part_id, values, output,
+        thread_note=note.format(**values) if note else None,
+        table_rows=parts_catalog.load_hook(table)(values) if table else None,
+        title=spec.get('label'), fits=spec.get('fits'),
+        runout=spec.get('runout'))
+    with open(written['svg'], 'r', encoding='utf-8') as handle:
+        svg = handle.read()
+    return written, svg
+
+
+def test_mating_features_carry_their_fit():
+    """
+    Every feature the catalog declares a fit for must be dimensioned, and
+    must show its ISO 286 class.
+
+    Both halves matter. A machinist cannot work a mating feature to
+    ISO 2768, so a bore without a class is unmakeable - and a bore that
+    is not dimensioned at all is worse. The gear's bore was being dropped
+    in favour of its tip and root circles purely because those are
+    bigger, which is exactly backwards: the tip diameter is reference,
+    the bore is the one that has to be cut to size.
+    """
+    output = os.path.join(_HERE, '_test_fits')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        expected = {
+            'spur_gear': '⌀10 H7',
+            'sprocket': '⌀20 H7',
+            'timing_pulley': '⌀8 H7',
+            'flange': '⌀40 H8',
+            'pillow_block': '⌀52 H7',
+        }
+        for part_id, wanted in expected.items():
+            written, svg = _drawing_for(part_id, output)
+            found = _dimension_texts(svg)
+            if wanted not in found:
+                raise AssertionError(
+                    f"{part_id}: expected {wanted!r} among {found}")
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+
+        # A shaft is the mating half, so it takes shaft classes.
+        written, svg = _drawing_for('stepped_shaft', output)
+        found = _dimension_texts(svg)
+        for wanted in ('⌀25 h6', '⌀20 k6'):
+            if wanted not in found:
+                raise AssertionError(
+                    f"stepped_shaft: expected {wanted!r} among {found}")
+        for kind in ('svg', 'dxf'):
+            os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def test_functional_surfaces_and_runout():
+    """
+    A fitted bore gets its own roughness and becomes datum A; the working
+    surfaces get a runout control frame back to it.
+    """
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_gdt')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        written, svg = _drawing_for('spur_gear', output)
+
+        # General roughness, plus a tighter one on the bore.
+        general = f"Ra {standards.roughness('general'):g}"
+        bore = f"Ra {standards.roughness('bore'):g}"
+        for needle in (general, bore):
+            if needle not in svg:
+                raise AssertionError(f"gear drawing is missing {needle!r}")
+        if standards.roughness('bore') >= standards.roughness('general'):
+            raise AssertionError(
+                "a fitted bore must be smoother than the general finish")
+
+        # Runout frame, and the datum it refers to.
+        if '↗' not in svg:
+            raise AssertionError("no runout control frame on a gear")
+        if parts_catalog.get_part('spur_gear')['runout'] not in svg:
+            raise AssertionError("runout frame does not state its allowance")
+        for kind in ('svg', 'dxf'):
+            os.remove(written[kind])
+
+        # A part with no working surfaces to control gets no frame.
+        written, svg = _drawing_for('l_bracket', output)
+        if '↗' in svg:
+            raise AssertionError("an L-bracket does not need a runout frame")
+        for kind in ('svg', 'dxf'):
+            os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
 def test_views_fill_the_sheet():
     """
     The views have to actually use the paper.
@@ -1740,6 +1852,8 @@ GEOMETRY_TESTS = [
     test_washer_is_built_to_its_stated_diameters,
     test_dimensions_stay_on_the_sheet,
     test_views_fill_the_sheet,
+    test_mating_features_carry_their_fit,
+    test_functional_surfaces_and_runout,
     test_title_block_is_filled_in,
     test_every_drawing_part_actually_draws,
     test_every_part_builds,

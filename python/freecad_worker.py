@@ -57,6 +57,8 @@ if __name__ == '__main__':
                     table_rows=(parts_catalog.load_hook(table)(named_values)
                                 if table else None),
                     title=spec.get('label'),
+                    fits=spec.get('fits'),
+                    runout=spec.get('runout'),
                 )
                 # stderr, not stdout: LabVIEW reads stdout as the model
                 # path (main_generator returns it verbatim), so an extra

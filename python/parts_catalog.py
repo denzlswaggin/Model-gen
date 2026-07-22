@@ -74,6 +74,14 @@ METRIC_SIZES = ['M4', 'M5', 'M6', 'M8', 'M10']
 #                 MUST live in a FreeCAD-free module (standards.py): the
 #                 hook also runs inside labview_api.validate, which loads
 #                 in LabVIEW's own Python session where FreeCAD is absent.
+#   fits        - optional {parameter name: ISO 286 class}. A dimension
+#                 whose value came from that parameter is drawn with the
+#                 class appended: bore_diameter H7 gives "20 H7".
+#                 General tolerances do not apply to mating features, so
+#                 anything that locates another part needs one of these.
+#   runout      - optional ISO 1101 circular runout allowance for the
+#                 working surfaces about the bore axis, in mm. A gear
+#                 cut true but bored off centre still runs out.
 #   data_table  - optional "module:function" returning [(label, value)]
 #                 for the drawing's cutting-data table. A gear or
 #                 sprocket drawing is expected to carry one: you cannot
@@ -165,6 +173,7 @@ CATALOG = {
         'sharp': True,
         'deflection': (0.05, 0.3),
         'drawing': True,
+        'fits': {'step1_diameter': 'k6', 'step2_diameter': 'h6', 'step3_diameter': 'k6'},
         'params': [
             # Steps run from the z=0 end upward. A diameter of 0 ends the
             # shaft, which is how a flat array carries a variable number
@@ -198,6 +207,7 @@ CATALOG = {
         'factory': 'lib_flanges:create_circular_flange',
         'sharp': True,
         'drawing': True,
+        'fits': {'bore_diameter': 'H8'},
         'params': [
             _f('outer_diameter', 'Outer diameter', 100.0),
             _f('bore_diameter', 'Bore diameter', 40.0),
@@ -213,6 +223,7 @@ CATALOG = {
         'factory': 'lib_flanges:create_pillow_block',
         'sharp': True,
         'drawing': True,
+        'fits': {'bore_diameter': 'H7'},
         'params': [
             _f('bore_diameter', 'Bearing seat bore (bearing OD)', 52.0),
             _f('boss_diameter', 'Body outer diameter', 78.0),
@@ -259,6 +270,8 @@ CATALOG = {
         'derive': 'standards:derive_spur_gear',
         'sharp': True,
         'drawing': True,
+        'runout': '0.05',
+        'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:gear_drawing_data',
         # Involute flanks are curved, so the sharp default meshes them very
         # finely - a high tooth count runs to megabytes and the LabVIEW 3D
@@ -288,6 +301,8 @@ CATALOG = {
         'sharp': True,
         'deflection': (0.02, 0.15),
         'drawing': True,
+        'runout': '0.05',
+        'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:pulley_drawing_data',
         'params': [
             _e('profile', 'Belt profile', 'HTD5M',
@@ -309,6 +324,8 @@ CATALOG = {
         'sharp': True,
         'deflection': (0.02, 0.15),
         'drawing': True,
+        'runout': '0.08',
+        'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:sprocket_drawing_data',
         'params': [
             _e('chain', 'Chain size', '08B',
@@ -328,6 +345,7 @@ CATALOG = {
         'factory': 'lib_gears:create_v_belt_pulley',
         'sharp': False,
         'drawing': True,
+        'fits': {'d_bore': 'H7', 'key_w': 'Js9'},
         'params': [
             _f('d_out', 'Outer diameter', 100.0),
             _f('w_pulley', 'Pulley width', 20.0),

@@ -890,6 +890,63 @@ def pulley_drawing_data(values):
 
 
 # --------------------------------------------------------------------------
+# ISO 286 fits and ISO 1302 surface finish
+#
+# General tolerances (ISO 2768) are for non-functional features. Anything
+# that mates - a bore on a shaft, a keyway on a key - needs its own class,
+# and a machinist cannot work without one. These are the classes the
+# catalog attaches to a part's parameters; see the 'fits' catalog key.
+#
+# Recommended, not mandatory: a designer may well want a different fit for
+# a given application, which is why they live in the catalog per part
+# rather than being hardwired into the geometry.
+# --------------------------------------------------------------------------
+
+# What each class is FOR, so the choice can be explained rather than
+# just asserted.
+FIT_MEANING = {
+    'H7': 'locational clearance bore, standard for a keyed hub on a shaft',
+    'H8': 'looser clearance bore, non-critical location',
+    'G7': 'running clearance bore',
+    'K7': 'transition fit bore, light interference',
+    'P9': 'keyway width for a fixed key in a hub',
+    'N9': 'keyway width, tighter fixed key',
+    'Js9': 'keyway width for a free/sliding key',
+    'h6': 'shaft to run in an H7 bore',
+    'k6': 'shaft for a bearing inner race',
+    'j6': 'shaft, light transition',
+}
+
+# Surface roughness, ISO 1302, in micrometres Ra.
+ROUGHNESS = {
+    'general': 3.2,      # everything not otherwise marked
+    'bore': 1.6,         # a fitted bore has to be smoother than the rest
+    'flank': 1.6,        # gear tooth / sprocket working faces
+    'seat': 0.8,         # bearing seats
+}
+
+
+def fit_text(nominal, fit_class, symbol=''):
+    """
+    A dimension with its ISO 286 class: 20 H7, or 6 P9.
+
+    The nominal is formatted the same way as any other dimension so the
+    two read consistently on the sheet.
+    """
+    text = f"{nominal:.1f}"
+    if text.endswith('.0'):
+        text = text[:-2]
+    if not fit_class:
+        return symbol + text
+    return f"{symbol}{text} {fit_class}"
+
+
+def roughness(kind='general'):
+    """Ra in micrometres for a class of surface."""
+    return ROUGHNESS.get(kind, ROUGHNESS['general'])
+
+
+# --------------------------------------------------------------------------
 # Material densities, g/cm3
 #
 # ISO 7200 lists mass as a title block field, and it is genuinely useful:
