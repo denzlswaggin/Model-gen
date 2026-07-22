@@ -851,7 +851,7 @@ def gear_drawing_data(values):
         ('Root dia', f"{2 * geometry['root_radius']:.2f}"),
         ('Face width', f"{values['face_width']:g}"),
         ('Standard', 'ISO 53 / DIN 867'),
-    ]
+        ] + keyway_rows(values)
 
 
 def sprocket_drawing_data(values):
@@ -868,7 +868,7 @@ def sprocket_drawing_data(values):
         ('Root dia', f"{2 * geometry['root_radius']:.2f}"),
         ('Strands', 'simplex' if strands == 1 else 'duplex'),
         ('Standard', 'ISO 606'),
-    ]
+        ] + keyway_rows(values)
 
 
 def pulley_drawing_data(values):
@@ -886,7 +886,7 @@ def pulley_drawing_data(values):
         ('Outside dia', f"{groove['outside_diameter']:.2f}"),
         ('Groove depth', f"{groove['depth']:g}"),
         ('Belt width', f"{values['belt_width']:g}"),
-    ]
+        ] + keyway_rows(values)
 
 
 # --------------------------------------------------------------------------
@@ -998,6 +998,33 @@ def format_mass(volume_mm3, material='Steel'):
     if kilograms < 1.0:
         return f"{kilograms * 1000.0:.1f} g"
     return f"{kilograms:.2f} kg"
+
+
+def keyway_rows(values):
+    """
+    The two dimensions a keyway is actually made from, as table rows.
+
+    A hub keyway is specified by its WIDTH and by the distance from the
+    far side of the bore to the crest of the slot - bore + t2 - because
+    that is the measurement a machinist can take with a slip gauge
+    through the bore. Quoting the depth from the bore wall instead
+    (1.0 mm here) cannot be measured on a finished part.
+
+    Returns [] when the part has no keyway, so a small bore just gets
+    nothing rather than a row of zeros.
+    """
+    width = values.get('keyway_width') or values.get('key_w')
+    depth = values.get('keyway_depth') or values.get('key_h')
+    bore = values.get('bore_diameter') or values.get('d_bore')
+    if not width or not depth or not bore:
+        return []
+
+    fit = 'P9' if width <= 6.0 else 'Js9'
+    return [
+        ('Keyway width', f"{width:g} {fit}"),
+        ('Keyway over bore', f"{bore + depth:g}"),
+        ('Keyway std', 'DIN 6885-1'),
+    ]
 
 
 # --------------------------------------------------------------------------

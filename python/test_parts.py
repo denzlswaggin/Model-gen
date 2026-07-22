@@ -2117,6 +2117,43 @@ def test_no_floating_marks_in_the_notes_box():
             os.rmdir(output)
 
 
+def test_keyed_parts_state_their_keyway():
+    """
+    A keyed hub has to say how to cut the keyway, or it cannot be made.
+
+    Both numbers are needed: the WIDTH with its fit class, and the
+    distance from the far side of the bore to the crest of the slot -
+    bore + t2. That second one is quoted that way because it is what a
+    machinist can actually measure through the bore with a slip gauge;
+    the 1.0 mm depth from the bore wall cannot be measured on a finished
+    part.
+    """
+    expected = {
+        'timing_pulley': ('2 P9', '9'),
+        'spur_gear': ('3 P9', '11.4'),
+        'sprocket': ('6 P9', '22.8'),
+    }
+    for part_id, (width, over_bore) in expected.items():
+        spec = parts_catalog.get_part(part_id)
+        raw = [str(p['default']) for p in spec['params']]
+        args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+        rows = parts_catalog.load_hook(spec['data_table'])(values)
+        table = {label: value for label, value in rows}
+
+        if table.get('Keyway width') != width:
+            raise AssertionError(
+                f"{part_id}: keyway width is {table.get('Keyway width')!r}, "
+                f"expected {width!r}")
+        if table.get('Keyway over bore') != over_bore:
+            raise AssertionError(
+                f"{part_id}: keyway over-bore is "
+                f"{table.get('Keyway over bore')!r}, expected {over_bore!r}")
+
+    # A bore too small to key says nothing rather than zeros.
+    if standards.keyway_rows({'bore_diameter': 5.0}):
+        raise AssertionError("an unkeyed bore produced keyway rows")
+
+
 def test_solid_shafts_are_not_sectioned():
     """
     A solid shaft is shown as an outside view, by the same convention
@@ -2298,6 +2335,7 @@ CATALOG_TESTS = [
     test_sprocket_derive_hook_catches_it_first,
     test_drawing_can_be_switched_off,
     test_mass_needs_a_known_material,
+    test_keyed_parts_state_their_keyway,
     test_solid_shafts_are_not_sectioned,
 ]
 
