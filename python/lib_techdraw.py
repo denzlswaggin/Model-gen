@@ -77,7 +77,7 @@ VIEW_CELLS = {
 
 # Free strip to the LEFT of the title block, which is where a drawing
 # conventionally carries its notes.
-NOTE_BLOCK = (26.0, 181.0, 78.0, 17.0)
+NOTE_BLOCK = (26.0, 183.0, 78.0, 15.0)
 
 # Where the cutting-data table sits when a part has one.
 TABLE_BOX = (196.0, 16.0, 87.0, 66.0)
@@ -678,10 +678,19 @@ def _surface_finish(x, y, ra, machined=True, size=1.0):
     Ra 1.6 needs the symbol at the bore.
     """
     s = size
+    label = f"Ra {ra:g}"
+
+    # ISO 1302 proportions: the symbol stands about twice the height of
+    # the text on its tail, and the tail is as long as that text needs.
+    # Using a fixed dimension-text size instead made "Ra 3.2" 9.9 mm wide
+    # against a 9.0 mm symbol - bigger than the mark it belongs to, and
+    # overhanging the end of its own tail.
+    text_size = max(1.8, 5.0 * s)
+    tail = len(label) * text_size * 0.55 + 1.2 * s
+
     apex_x, apex_y = x, y
     left_x, left_y = x - 3.0 * s, y - 5.2 * s
     right_x, right_y = x + 6.0 * s, y - 10.4 * s
-    tail = 9.0 * s
 
     parts = [f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
              f'<path d="M {left_x:.2f},{left_y:.2f} L {apex_x:.2f},{apex_y:.2f} '
@@ -693,8 +702,12 @@ def _surface_finish(x, y, ra, machined=True, size=1.0):
         bar_x = apex_x + (bar_y - apex_y) / (right_y - apex_y) * (right_x - apex_x)
         parts.append(f'<path d="M {left_x:.2f},{bar_y:.2f} L {bar_x:.2f},{bar_y:.2f}" />')
     parts.append('</g>')
-    parts.append(_dim_text(right_x + tail / 2.0, right_y - 1.0 * s,
-                           f"Ra {ra:g}", anchor='middle'))
+
+    # Sat on the tail, reading from its start, as ISO 1302 places it.
+    parts.append(
+        f'<text x="{right_x + 0.6 * s:.2f}" y="{right_y - 0.8 * s:.2f}" '
+        f'font-family="Arial" font-size="{text_size:.2f}" fill="#000000">'
+        f'{_escape(label)}</text>')
     return ''.join(parts)
 
 
@@ -1287,8 +1300,10 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
     # otherwise. Sits in the clear corner of the notes box - it used to
     # be at coordinates from the previous template and landed on top of
     # the note text, with its companion marker inside the title block.
-    body.append(_surface_finish(88.0, 176.0, standards.roughness('general'),
-                                size=0.5))
+    # Sits on the "General roughness:" caption in the template, so the
+    # mark reads as a note rather than a stray tick in the corner.
+    body.append(_surface_finish(80.0, 179.0, standards.roughness('general'),
+                                size=0.45))
 
     sheet = _fill_template(template_text, fields or {})
 

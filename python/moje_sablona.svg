@@ -87,8 +87,11 @@
     <line x1="24" y1="162" x2="104" y2="162" stroke-width="0.35"/>
   </g>
   <text x="26" y="160" font-family="Arial" font-size="2.6" font-weight="bold" fill="#000000">POZNÁMKY / NOTES</text>
-  <text x="26" y="166" font-family="Arial" font-size="2.5" fill="#000000">Netolerované rozměry / General tol.: {{TOLERANCE}}</text>
-  <text x="26" y="169.5" font-family="Arial" font-size="2.5" fill="#000000">Rozměry v mm / Dimensions in mm</text>
+  <text x="26" y="165" font-family="Arial" font-size="2.5" fill="#000000">Netolerované rozměry / General tol.: {{TOLERANCE}}</text>
+  <text x="26" y="169" font-family="Arial" font-size="2.5" fill="#000000">Rozměry v mm / Dimensions in mm</text>
   <text x="26" y="173" font-family="Arial" font-size="2.5" fill="#000000">Ostré hrany srazit / Break sharp edges</text>
+  <!-- The general roughness symbol is drawn by lib_techdraw at (80, 179);
+       this is its caption, so the mark is not left floating unexplained. -->
+  <text x="26" y="177.5" font-family="Arial" font-size="2.5" fill="#000000">Neurčená drsnost / Roughness:</text>
 
 </svg>

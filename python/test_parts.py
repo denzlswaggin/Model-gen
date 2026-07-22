@@ -2006,6 +2006,68 @@ def test_section_always_cuts_through_a_tooth():
                 f"tip at {tip_of(values):.2f} - it cut a gap, not a tooth")
 
 
+def test_roughness_symbols_are_in_proportion():
+    """
+    A symbol's text must fit the symbol.
+
+    ISO 1302 draws the mark about twice the height of the text on its
+    tail. This used a fixed dimension-text size regardless of how big the
+    symbol was, so "Ra 3.2" came out 9.9 mm wide against a 9.0 mm symbol
+    - wider than the mark it belonged to, and hanging off the end of its
+    own tail. On the sheet it read as a stray label rather than a note.
+    """
+    import re
+
+    output = os.path.join(_HERE, '_test_ra')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        written, svg = _drawing_for('spur_gear', output)
+
+        symbols = []
+        for match in re.finditer(
+                r'<path d="M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+) '
+                r'L ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+)" />', svg):
+            xs = [float(match.group(i)) for i in (1, 3, 5, 7)]
+            ys = [float(match.group(i)) for i in (2, 4, 6, 8)]
+            symbols.append((min(xs), max(xs), min(ys), max(ys)))
+
+        labels = list(re.finditer(
+            r'<text x="([-\d.]+)" y="([-\d.]+)"[^>]*font-size="([\d.]+)"'
+            r'[^>]*>(Ra [\d.]+)</text>', svg))
+        if not labels:
+            raise AssertionError("no roughness callouts on the sheet")
+
+        for match in labels:
+            x, y = float(match.group(1)), float(match.group(2))
+            size, label = float(match.group(3)), match.group(4)
+            width = len(label) * size * 0.55
+
+            near = [s for s in symbols
+                    if abs(s[2] - y) < 8 and s[0] - 4 <= x <= s[1] + 4]
+            if not near:
+                raise AssertionError(f"{label!r} has no symbol next to it")
+            left, right, top, bottom = near[0]
+
+            if x + width > right + 0.5:
+                raise AssertionError(
+                    f"{label!r} is {width:.1f} mm wide and runs past the end "
+                    f"of its own tail at x={right:.1f}")
+            height = bottom - top
+            if not 1.6 <= height / size <= 3.0:
+                raise AssertionError(
+                    f"{label!r}: symbol is {height:.1f} mm tall for {size:.1f} "
+                    f"mm text - ISO 1302 wants about twice the text height")
+
+        for kind in ('svg', 'dxf'):
+            os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
 def test_solid_shafts_are_not_sectioned():
     """
     A solid shaft is shown as an outside view, by the same convention
@@ -2230,6 +2292,7 @@ GEOMETRY_TESTS = [
     test_toothed_sections_come_out_symmetric,
     test_section_always_cuts_through_a_tooth,
     test_annotation_stays_out_of_the_title_block,
+    test_roughness_symbols_are_in_proportion,
     test_section_cuts_exactly_where_it_should,
     test_section_is_hatched_and_labelled,
     test_hatch_leaves_holes_empty,
