@@ -5,7 +5,11 @@ numbers. You pick a part, type its dimensions, and a FreeCAD backend builds the 
 dimensioned 2D engineering drawing for it — gears cut to ISO 53 involutes, sprockets to ISO 606,
 bearings to DIN 625, keyways to DIN 6885.
 
-![Front panel](docs/Mainp.png)
+![The application generating a helical gear](docs/app.png)
+
+*A 24-tooth helical gear at a 20° right-hand helix, built from the eleven values on the left. The
+parameter guide, the defaults and the validation all come from the catalog entry, not from the
+front panel.*
 
 ## Features
 
