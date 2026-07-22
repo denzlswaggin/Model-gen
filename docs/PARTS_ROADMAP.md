@@ -261,16 +261,25 @@ but `export_model` assumes one sewn shape and `python/CLAUDE.md` mandates
 `sewShape()`. Multi-body parts need a compound path through the exporter.
 Settle this before the first multi-body part.
 
-**Shell-vs-Solid: half resolved.** `lib_common.finish()` now promotes a
-closed shell back to a `Solid`, so anything built through it is a proper
-solid. This turned out not to be cosmetic: `sewShape()` leaves a shell,
-OCC still reports a plausible `Volume` for it, but intersecting one
-returns an *empty compound* — which is how it was found, when a test that
-counted gear teeth by slicing at the pitch circle got zero. STEP consumers
-doing CAM or FEA reject shells for the same reason.
+**Shell-vs-Solid: RESOLVED.** All eleven parts now return through
+`lib_common.finish()`, which promotes the closed shell back to a `Solid`.
+`test_parts.py` asserts every catalog part is a `Solid` and that
+intersecting it still yields one, so this cannot regress.
 
-Only the gear goes through `finish()` so far. The other ten parts still
-call `sewShape()` / `removeSplitter()` inline and still export as shells.
-Routing them through `finish()` is a small, mechanical change — worth
-doing, but it touches every part, so it wants its own commit and its own
-run of `test_parts.py`.
+This turned out not to be cosmetic. `sewShape()` leaves a shell, OCC still
+reports a plausible `Volume` for it and it still passes `isValid()`, but a
+boolean against a shell returns a shell — the operation only partly
+happens. Two things fell out of fixing it:
+
+- The gear tooth-count test, which slices the part at the pitch circle,
+  was getting zero solids back. That is what exposed the whole issue.
+- **`create_socket_head_screw` was building a defective screw.** It sewed
+  the fused body mid-function, so the hex recess cut against a shell and
+  removed *exactly half* the socket, leaving a DIN 912 cap screw with a
+  solid plug in the bottom of its Allen recess. Volume went 2476.29 →
+  2382.76 mm³ on an M8×30, and the new figure matches the closed-form
+  value to two decimals. Nothing had caught it because the shape stayed
+  valid and the volume stayed plausible.
+
+The rule is now in `python/CLAUDE.md`: sew exactly once, at the end, via
+`finish()` — never mid-build.

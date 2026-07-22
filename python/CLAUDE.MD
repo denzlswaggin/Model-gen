@@ -58,7 +58,9 @@ When writing or modifying FreeCAD Python code for this project, you MUST adhere 
 
 \*   Use standard mathematical logic (trigonometry, vectors) to build profiles in the `Part` module, then use `.revolve()` or `.extrude()`. Avoid overusing the `Sketcher` module via Python as it is brittle.
 
-\*   Always end boolean parts with `part.sewShape()` and `part.removeSplitter()` to ensure a clean geometry for STEP export.
+\*   Always end a part with `return lib\_common.finish(shape)`. It sews, removes splitters, fixes small gaps AND promotes the closed shell back to a `Solid`.
+
+\*   \*\*Never call `sewShape()` mid-build.\*\* It converts the solid into a `Shell`, and a boolean against a shell silently returns a shell - the cut only partly happens. This shipped a DIN 912 socket head cap screw whose hex recess was half filled in: the shape stayed valid and its volume stayed plausible, so nothing caught it. Sew exactly once, at the end, via `finish()`.
 
 
 

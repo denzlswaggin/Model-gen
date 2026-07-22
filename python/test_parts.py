@@ -381,6 +381,32 @@ def test_involute_flank():
                   22.55, 20.0, 22.0)
 
 
+def test_socket_screw_recess_is_fully_cut():
+    """
+    The DIN 912 hex socket must actually be a hole all the way down.
+
+    It was not. create_socket_head_screw used to sew the fused body
+    mid-build, which turned it into a Shell, and cutting a shell with the
+    hex prism removed only HALF the recess - leaving an Allen key socket
+    with a solid plug in the bottom of it. Nothing caught this: the shape
+    stayed valid and still reported a plausible volume.
+
+    Checked against the closed-form volume rather than a recorded number,
+    so this says what the screw should weigh rather than what it happened
+    to weigh the day the test was written.
+    """
+    import lib_fasteners
+    screw = lib_fasteners.create_socket_head_screw('M8', 30.0)
+
+    head = math.pi * 6.5 ** 2 * 8.0          # 13.0 dia x 8.0 high
+    shaft = math.pi * 4.0 ** 2 * (30.0 + 1.0)  # 8.0 dia, EPS overlap
+    overlap = math.pi * 4.0 ** 2 * 1.0         # union counts it once
+    recess = (math.sqrt(3) / 2.0) * 6.0 ** 2 * 6.0   # 6.0 AF, 6.0 deep
+
+    close(screw.Volume, head + shaft - overlap - recess, tolerance=0.5,
+          what='M8x30 socket screw volume')
+
+
 def test_finish_returns_a_solid():
     """
     finish() must hand back a Solid, not the Shell sewShape() leaves.
@@ -548,6 +574,20 @@ def test_every_part_builds():
         if shape.Volume <= 0:
             raise AssertionError(f"{part_id}: has no volume ({shape.Volume})")
 
+        # Every part must be a Solid, not the Shell sewShape() leaves.
+        # A shell reports a Volume and passes isValid(), so nothing above
+        # catches it - but booleans against it return empty, and STEP
+        # consumers doing CAM or FEA reject it.
+        if shape.ShapeType != 'Solid':
+            raise AssertionError(
+                f"{part_id}: exported as a {shape.ShapeType}, not a Solid"
+            )
+        probe = Part.makeBox(1e4, 1e4, 1e4, FreeCAD.Vector(-5e3, -5e3, -5e3))
+        if not shape.common(probe).Solids:
+            raise AssertionError(
+                f"{part_id}: intersecting it produces no solid"
+            )
+
 
 # --------------------------------------------------------------------------
 
@@ -577,6 +617,7 @@ GEOMETRY_TESTS = [
     test_keyway_from_standard,
     test_chamfer_tool,
     test_involute_flank,
+    test_socket_screw_recess_is_fully_cut,
     test_finish_returns_a_solid,
     test_involute_gear_across_tooth_counts,
     test_involute_gear_dimensions,

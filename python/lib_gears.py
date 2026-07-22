@@ -426,8 +426,7 @@ def create_spur_gear(module, num_teeth, thickness, bore_diameter):
         c.rotate(FreeCAD.Vector(0,0,0), FreeCAD.Vector(0,0,1), i * (360.0 / num_teeth))
         gear = gear.cut(c)
         
-    gear.sewShape()
-    return gear.removeSplitter()
+    return lib_common.finish(gear)
 
 def create_v_belt_pulley(d_out, w_pulley, v_angle, v_depth, v_width, d_hub, l_hub, d_bore, key_w, key_h):
     """
@@ -488,5 +487,4 @@ def create_v_belt_pulley(d_out, w_pulley, v_angle, v_depth, v_width, d_hub, l_hu
     center_hole = bore.fuse(keyway)
     pulley_solid = pulley_solid.cut(center_hole)
     
-    pulley_solid.sewShape()
-    return pulley_solid.removeSplitter()
+    return lib_common.finish(pulley_solid)
