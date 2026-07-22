@@ -2,8 +2,9 @@
 
 Planned direction for the part catalog, agreed 2026-07-22.
 
-**Progress:** Phase 0 complete. Phase 1 parts 1 (involute spur gear) and 2
-(stepped shaft) complete. Next up is part 3, the timing belt pulley.
+**Progress:** Phase 0 complete. Phase 1 parts 1 (involute spur gear), 2
+(stepped shaft) and 3 (timing belt pulley) complete. Next up is part 4,
+the roller chain sprocket.
 
 ## Why this direction
 
@@ -217,7 +218,32 @@ geometrically off even though it looks correct.
 
 Same single-wire outline construction as the gear.
 
-**Difficulty: medium-high.**
+**Difficulty: medium-high.** — **DONE.**
+`lib_gears.create_timing_pulley`, derive hook
+`standards.derive_timing_pulley`. All six profiles, 6 to 200 teeth.
+
+The PLD went in as planned and is asserted against the *finished solid*,
+not the table — a correct table is no use if the geometry gets cut to the
+pitch diameter anyway.
+
+The thing the plan got wrong was tabulating a groove **radius**. Depth,
+width and radius are not independent, and a radius quoted on its own is
+very easy to get wrong: the Phase 0 table had 2.33 mm for HTD5M, which
+leaves a 0.25 mm land between teeth where it should be about 1.8. The
+table now holds depth and width — dimensions that can be sanity-checked
+against the land they leave — and `standards.pulley_groove` **solves** the
+arc radius from them:
+
+```
+r = (R² + Rr² − 2·Rr·A) / (2·(A − Rr))     A = √(R² − (w/2)²)
+```
+
+HTD5M z=20 comes out at 1.578 mm with a 1.770 mm land. Note the radius
+depends slightly on tooth count through R — that is not an artefact, it
+is why belt manufacturers publish groove data per tooth count rather than
+one radius per profile. A test round-trips it: the solved arc must bottom
+out at exactly the tabulated depth and break out of the OD exactly the
+tabulated width apart.
 
 ### 4. Roller chain sprocket
 

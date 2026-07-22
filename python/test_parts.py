@@ -713,6 +713,155 @@ def test_shaft_transition_styles_both_build():
           what='chamfer minus fillet')
 
 
+def test_pulley_groove_solves_back_to_its_inputs():
+    """
+    The curvilinear arc radius is solved, not tabulated, so check it
+    round-trips: the arc must bottom out at exactly the tabulated depth
+    and break out of the outside diameter exactly the tabulated width
+    apart. No FreeCAD needed - this is the arithmetic on its own.
+    """
+    for profile in ('GT2', 'HTD3M', 'HTD5M', 'HTD8M'):
+        for teeth in (12, 20, 40):
+            groove = standards.pulley_groove(profile, teeth)
+            centre = groove['arc_centre']
+            radius = groove['arc_radius']
+
+            # Deepest point, on the tooth centreline.
+            close(centre - radius, groove['root_radius'], tolerance=1e-9,
+                  what=f'{profile} z={teeth} groove depth')
+
+            # Breakout point must sit on the outside circle AND the arc.
+            point_x, point_y = groove['breakout_x'], groove['half_width']
+            close(math.hypot(point_x, point_y), groove['outside_radius'],
+                  tolerance=1e-9, what=f'{profile} z={teeth} breakout on OD')
+            close(math.hypot(point_x - centre, point_y), radius,
+                  tolerance=1e-9, what=f'{profile} z={teeth} breakout on arc')
+
+
+def test_pulley_pld_is_applied_to_the_solid():
+    """
+    The one that matters. A timing belt's pitch line runs above the root
+    of its teeth, so it sits OUTSIDE the pulley and the outside diameter
+    comes out SMALLER than the pitch diameter. Measured off the finished
+    solid, not off the table, because the table being right is no use if
+    the geometry is cut to the pitch diameter anyway.
+    """
+    import lib_gears
+    profile, teeth = 'HTD5M', 20
+    belt = standards.timing_belt(profile)
+    pulley = lib_gears.create_timing_pulley(
+        profile, teeth, 10.0, 5.0, flange_style='none')
+
+    section = pulley.section(Part.makePlane(
+        400, 400, FreeCAD.Vector(-200, -200, 5.0)))
+    measured = max(math.hypot(v.X, v.Y) for v in section.Vertexes) * 2.0
+
+    pitch_diameter = belt['pitch'] * teeth / math.pi
+    close(measured, pitch_diameter - 2 * belt['pld'], tolerance=1e-4,
+          what='outside diameter with PLD applied')
+
+    if measured >= pitch_diameter:
+        raise AssertionError(
+            f"outside diameter {measured:.3f} is not inside the pitch "
+            f"diameter {pitch_diameter:.3f} - PLD went the wrong way"
+        )
+
+
+def test_pulley_tooth_count_and_depth():
+    import lib_gears
+    for profile, teeth in (('HTD5M', 20), ('T5', 16), ('GT2', 30)):
+        groove = standards.pulley_groove(profile, teeth)
+        pulley = lib_gears.create_timing_pulley(
+            profile, teeth, 8.0, 4.0, flange_style='none')
+
+        # A thin ring just inside the outside diameter only meets
+        # material at the lands, so it falls into one lump per tooth.
+        outer = groove['outside_radius']
+        ring = (Part.makeCylinder(outer - 0.01, 8.0)
+                .cut(Part.makeCylinder(outer - 0.05, 8.0)))
+        found = len(pulley.common(ring).Solids)
+        if found != teeth:
+            raise AssertionError(
+                f"{profile} z={teeth}: found {found} lands, expected {teeth}")
+
+        # And the groove has to actually be as deep as the table says.
+        deepest = FreeCAD.Vector(groove['root_radius'] - 0.05, 0, 4.0)
+        just_inside = FreeCAD.Vector(groove['root_radius'] + 0.05, 0, 4.0)
+        if not pulley.isInside(deepest, 1e-7, True):
+            raise AssertionError(f"{profile}: groove cuts past its root radius")
+        if pulley.isInside(just_inside, 1e-7, True):
+            raise AssertionError(f"{profile}: groove is shallower than its depth")
+
+
+def test_pulley_flange_styles():
+    import lib_gears
+    heights = {}
+    for style in ('none', 'one', 'both'):
+        pulley = lib_gears.create_timing_pulley(
+            'HTD5M', 20, 10.0, 5.0, flange_style=style,
+            flange_diameter=42.0, flange_thickness=1.5)
+        if pulley.ShapeType != 'Solid':
+            raise AssertionError(f"{style}: got a {pulley.ShapeType}")
+        heights[style] = pulley.BoundBox.ZLength
+
+    close(heights['none'], 10.0, tolerance=1e-6, what='unflanged width')
+    close(heights['one'], 11.5, tolerance=1e-6, what='one flange')
+    close(heights['both'], 13.0, tolerance=1e-6, what='two flanges')
+
+
+def test_pulley_rejects_bad_geometry():
+    import lib_gears
+    # Below the minimum tooth count a pulley stops being a pulley.
+    expect_raises(ValueError, standards.pulley_groove, 'HTD5M', 5)
+    # Bore through the groove roots.
+    expect_raises(ValueError, lib_gears.create_timing_pulley,
+                  'HTD5M', 20, 10.0, 30.0)
+    expect_raises(ValueError, lib_gears.create_timing_pulley,
+                  'HTD5M', 20, 10.0, 5.0, flange_style='sideways')
+    expect_raises(ValueError, standards.timing_belt, 'HTD4M')
+
+
+def test_pulley_land_guard():
+    """
+    Grooves must not eat the land between them.
+
+    None of the shipped profiles can trigger this - even at the minimum
+    of 6 teeth they all leave 29% or more - so the guard is defensive,
+    against a profile added later or a groove_width edited upward. That
+    is exactly why it is worth testing: dead-looking code that has never
+    fired is where a future mistake will land.
+
+    Tested by injecting a deliberately over-wide profile rather than
+    pretending one of the real ones is degenerate.
+    """
+    original = dict(standards.TIMING_BELTS)
+    try:
+        standards.TIMING_BELTS['TEST_WIDE'] = {
+            'pitch': 5.0, 'pld': 0.5, 'groove_depth': 1.0,
+            'form': 'curvilinear', 'groove_width': 4.9,   # 98% of the pitch
+        }
+        expect_raises(ValueError, standards.pulley_groove, 'TEST_WIDE', 20)
+    finally:
+        standards.TIMING_BELTS.clear()
+        standards.TIMING_BELTS.update(original)
+
+
+def test_pulley_derive_hook_catches_it_first():
+    import labview_api
+    bad = {
+        'too few teeth for the profile': 'HTD8M\n6\n15.0\n8.0\n22.0\n10.0\nboth',
+        'bore through the roots':        'HTD5M\n20\n15.0\n30.0\n0\n0\nboth',
+        'hub inside the bore':           'HTD5M\n20\n15.0\n8.0\n6.0\n10.0\nboth',
+        'unknown profile':               'HTD4M\n20\n15.0\n8.0\n22.0\n10.0\nboth',
+    }
+    for description, values in bad.items():
+        if not labview_api.validate('timing_pulley', values):
+            raise AssertionError(f"validate() accepted {description}")
+
+    if labview_api.validate('timing_pulley', 'HTD5M\n20\n15.0\n8.0\n22.0\n10.0\nboth'):
+        raise AssertionError("validate() rejected a good pulley")
+
+
 def test_every_part_builds():
     """
     The real regression net: build every catalog entry at its defaults
@@ -766,6 +915,9 @@ CATALOG_TESTS = [
     test_gear_derive_hook_catches_it_first,
     test_gear_keyway_comes_from_the_standard,
     test_shaft_derive_hook,
+    test_pulley_groove_solves_back_to_its_inputs,
+    test_pulley_land_guard,
+    test_pulley_derive_hook_catches_it_first,
 ]
 
 GEOMETRY_TESTS = [
@@ -787,6 +939,10 @@ GEOMETRY_TESTS = [
     test_shaft_retaining_groove_matches_din_471,
     test_shaft_rejects_impossible_features,
     test_shaft_transition_styles_both_build,
+    test_pulley_pld_is_applied_to_the_solid,
+    test_pulley_tooth_count_and_depth,
+    test_pulley_flange_styles,
+    test_pulley_rejects_bad_geometry,
     test_every_part_builds,
 ]
 

@@ -372,6 +372,164 @@ def _cut_lightening_holes(body, geometry, module, bore_diameter,
 
 
 # ==========================================================================
+# Synchronous (timing) belt pulley
+# ==========================================================================
+
+def _pulley_outline_wire(groove, teeth):
+    """
+    Complete outer profile of a timing pulley as one closed wire.
+
+    Same construction as the gear: build the whole outline once and
+    extrude it, rather than cutting a groove per tooth.
+
+    Anticlockwise, per tooth: the groove, then the land arc across to the
+    next one. Everything is laid out for a groove centred on +X and then
+    rotated into place, so there is only one groove shape to get right.
+    """
+    angular_pitch = 2.0 * math.pi / teeth
+    outside_radius = groove['outside_radius']
+    breakout = groove['breakout_x']
+    half_width = groove['half_width']
+
+    # Where the groove breaks out of the outside diameter, for a groove
+    # centred on the +X axis.
+    right = FreeCAD.Vector(breakout, -half_width, 0)
+    left = FreeCAD.Vector(breakout, half_width, 0)
+
+    if groove['form'] == 'curvilinear':
+        # One arc, bottoming out on the tooth centreline. Passing the
+        # deepest point to a three-point arc picks the major arc for
+        # free - the minor one would bulge outward into the belt.
+        deepest = FreeCAD.Vector(groove['root_radius'], 0, 0)
+        groove_edges = [Part.Arc(right, deepest, left).toShape()]
+    else:
+        bottom_half = groove['bottom_half_width']
+        bottom_right = FreeCAD.Vector(groove['root_radius'], -bottom_half, 0)
+        bottom_left = FreeCAD.Vector(groove['root_radius'], bottom_half, 0)
+        groove_edges = [
+            Part.LineSegment(right, bottom_right).toShape(),
+            Part.LineSegment(bottom_right, bottom_left).toShape(),
+            Part.LineSegment(bottom_left, left).toShape(),
+        ]
+
+    edges = []
+    for tooth in range(teeth):
+        offset = tooth * angular_pitch
+
+        for edge in groove_edges:
+            edges.append(_rotate_shape(edge, offset))
+
+        # Land: the arc of untouched outside diameter carrying on to the
+        # next groove. Its midpoint sits half a pitch further round.
+        land_start = _rotate_2d(left, offset)
+        land_end = _rotate_2d(right, offset + angular_pitch)
+        land_middle = _rotate_2d(
+            FreeCAD.Vector(outside_radius, 0, 0), offset + angular_pitch / 2.0)
+        edges.append(Part.Arc(land_start, land_middle, land_end).toShape())
+
+    wire = Part.Wire(Part.__sortEdges__(edges))
+    if not wire.isClosed():
+        raise ValueError("Pulley outline did not close")
+    return wire
+
+
+def _rotate_shape(shape, angle):
+    copy = shape.copy()
+    copy.rotate(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1),
+                math.degrees(angle))
+    return copy
+
+
+def create_timing_pulley(profile, teeth, belt_width, bore_diameter,
+                         hub_diameter=0.0, hub_length=0.0,
+                         flange_style='both', flange_diameter=0.0,
+                         flange_thickness=0.0, keyway_width=0.0,
+                         keyway_depth=0.0):
+    """
+    Synchronous (timing) belt pulley - HTD, GT or T profile.
+
+    The dimension that decides whether this is a real pulley or a
+    convincing-looking wrong one is the PITCH LINE DIFFERENTIAL. A timing
+    belt's pitch line runs through its steel cords, above the root of its
+    teeth, so it sits OUTSIDE the pulley. The pulley's outside diameter is
+    therefore SMALLER than its pitch diameter:
+
+        pitch diameter   = pitch * teeth / pi
+        outside diameter = pitch diameter - 2 * PLD
+
+    Get that backwards and the belt still fits, the drive still turns, and
+    the ratio and centre distance are both quietly wrong. See
+    standards.pulley_diameters.
+
+    profile        - 'HTD3M' | 'HTD5M' | 'HTD8M' | 'GT2' | 'T5' | 'T10'
+    teeth          - tooth count
+    belt_width     - width of the toothed rim
+    flange_style   - 'both' | 'one' | 'none'; flanges keep the belt on
+    keyway_*       - normally from DIN 6885 via the derive hook
+
+    Everything else is filled in by standards.derive_timing_pulley.
+    """
+    groove = standards.pulley_groove(profile, int(teeth))
+
+    if belt_width <= 0:
+        raise ValueError("Belt width must be positive")
+    if bore_diameter <= 0:
+        raise ValueError("Bore diameter must be positive")
+    if bore_diameter / 2.0 >= groove['root_radius']:
+        raise ValueError(
+            f"A {bore_diameter:g} mm bore breaks through the groove roots "
+            f"(root diameter is {2 * groove['root_radius']:.2f} mm)"
+        )
+    if hub_diameter and hub_diameter <= bore_diameter:
+        raise ValueError("Hub diameter must be larger than the bore")
+    if flange_style not in ('both', 'one', 'none'):
+        raise ValueError("flange_style must be 'both', 'one' or 'none'")
+
+    # 1. Toothed rim: one wire, one face, one extrude.
+    body = Part.Face(_pulley_outline_wire(groove, int(teeth))).extrude(
+        FreeCAD.Vector(0, 0, belt_width))
+
+    # 2. Flanges. 'one' puts it on the -Z side, leaving the hub face
+    #    clear, which is how a single-flanged pulley is normally fitted.
+    flanges = {'both': (True, True), 'one': (True, False), 'none': (False, False)}
+    bottom_flange, top_flange = flanges[flange_style]
+
+    if (bottom_flange or top_flange) and flange_diameter > 0:
+        if flange_diameter <= groove['outside_diameter']:
+            raise ValueError(
+                "Flange diameter must exceed the pulley outside diameter")
+        if bottom_flange:
+            body = body.fuse(Part.makeCylinder(
+                flange_diameter / 2.0, flange_thickness + EPS,
+                FreeCAD.Vector(0, 0, -flange_thickness)))
+        if top_flange:
+            body = body.fuse(Part.makeCylinder(
+                flange_diameter / 2.0, flange_thickness + EPS,
+                FreeCAD.Vector(0, 0, belt_width - EPS)))
+
+    bottom = -flange_thickness if bottom_flange else 0.0
+    top = belt_width + (flange_thickness if top_flange else 0.0)
+
+    # 3. Hub, standing proud of the +Z face past any flange there.
+    if hub_diameter > 0 and hub_length > 0:
+        top = belt_width + hub_length
+        body = body.fuse(Part.makeCylinder(
+            hub_diameter / 2.0, top - bottom, FreeCAD.Vector(0, 0, bottom)))
+
+    # 4. Bore and keyway, through rim, flanges and hub as one tool.
+    length = top - bottom
+    bore = Part.makeCylinder(bore_diameter / 2.0, length + 2 * EPS,
+                             FreeCAD.Vector(0, 0, bottom - EPS))
+    if keyway_width > 0 and keyway_depth > 0:
+        bore = bore.fuse(lib_common.keyway_tool(
+            bore_diameter, length, width=keyway_width, hub_depth=keyway_depth,
+            origin=FreeCAD.Vector(0, 0, bottom - EPS)))
+    body = body.cut(bore)
+
+    return lib_common.finish(body)
+
+
+# ==========================================================================
 # Legacy
 # ==========================================================================
 

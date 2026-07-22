@@ -274,6 +274,26 @@ CATALOG = {
                minimum=0, maximum=24),
         ],
     },
+    'timing_pulley': {
+        'label': 'Timing Belt Pulley (HTD / GT / T)',
+        'category': 'Gears & Pulleys',
+        'factory': 'lib_gears:create_timing_pulley',
+        'derive': 'standards:derive_timing_pulley',
+        # sharp=True for the mesh control, not the edges - see core_tools.
+        'sharp': True,
+        'deflection': (0.02, 0.15),
+        'drawing': False,
+        'params': [
+            _e('profile', 'Belt profile', 'HTD5M',
+               ['GT2', 'HTD3M', 'HTD5M', 'HTD8M', 'T5', 'T10']),
+            _i('teeth', 'Number of teeth', 20, minimum=6, maximum=200),
+            _f('belt_width', 'Belt width', 15.0),
+            _f('bore_diameter', 'Bore diameter', 8.0),
+            _f('hub_diameter', 'Hub diameter (0 = none)', 22.0, minimum=0.0),
+            _f('hub_length', 'Hub protrusion', 10.0, minimum=0.0),
+            _e('flange_style', 'Flanges', 'both', ['both', 'one', 'none']),
+        ],
+    },
     'v_belt_pulley': {
         'label': 'V-Belt Pulley',
         'category': 'Gears & Pulleys',

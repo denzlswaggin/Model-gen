@@ -250,14 +250,24 @@ def sprocket_pitch_diameter(pitch, teeth):
 # HTD and GT are curvilinear (rounded) teeth described by a radius; T
 # profiles are trapezoidal and described by a flank angle.
 # --------------------------------------------------------------------------
+# 'groove_width' is measured across the groove where it breaks out at the
+# pulley's outside diameter, i.e. the width of the belt tooth at its base.
+# The arc radius of a curvilinear groove is NOT stored - it is computed
+# from the depth and the width by pulley_groove() below, because those
+# three are not independent and a radius quoted on its own is very easy
+# to get wrong: an earlier draft of this table had 2.33 mm for HTD5M,
+# which leaves a 0.25 mm land between teeth where it should be about 1.8.
+#
+# The curvilinear widths here are the common ~0.6 x pitch tooth-to-land
+# split. APPROX, as above - correct in proportion and sane in the land it
+# leaves, but check a supplier's pulley drawing before cutting metal.
 TIMING_BELTS = {
-    #                pitch   pld     groove_depth  form      radius/angle
-    'GT2':   {'pitch': 2.0,  'pld': 0.2540, 'groove_depth': 0.76, 'form': 'curvilinear', 'groove_radius': 0.95},   # APPROX radius
-    'HTD3M': {'pitch': 3.0,  'pld': 0.3810, 'groove_depth': 1.17, 'form': 'curvilinear', 'groove_radius': 1.39},   # APPROX radius
-    'HTD5M': {'pitch': 5.0,  'pld': 0.5715, 'groove_depth': 2.06, 'form': 'curvilinear', 'groove_radius': 2.33},   # APPROX radius
-    'HTD8M': {'pitch': 8.0,  'pld': 0.6858, 'groove_depth': 3.38, 'form': 'curvilinear', 'groove_radius': 3.65},   # APPROX radius
-    'T5':    {'pitch': 5.0,  'pld': 0.5000, 'groove_depth': 1.20, 'form': 'trapezoidal', 'flank_angle': 40.0, 'top_width': 2.65},
-    'T10':   {'pitch': 10.0, 'pld': 1.0000, 'groove_depth': 2.50, 'form': 'trapezoidal', 'flank_angle': 40.0, 'top_width': 5.30},
+    'GT2':   {'pitch': 2.0,  'pld': 0.2540, 'groove_depth': 0.76, 'form': 'curvilinear', 'groove_width': 1.20},   # APPROX width
+    'HTD3M': {'pitch': 3.0,  'pld': 0.3810, 'groove_depth': 1.17, 'form': 'curvilinear', 'groove_width': 1.83},   # APPROX width
+    'HTD5M': {'pitch': 5.0,  'pld': 0.5715, 'groove_depth': 2.06, 'form': 'curvilinear', 'groove_width': 3.05},   # APPROX width
+    'HTD8M': {'pitch': 8.0,  'pld': 0.6858, 'groove_depth': 3.38, 'form': 'curvilinear', 'groove_width': 4.88},   # APPROX width
+    'T5':    {'pitch': 5.0,  'pld': 0.5000, 'groove_depth': 1.20, 'form': 'trapezoidal', 'flank_angle': 40.0, 'groove_width': 2.65},
+    'T10':   {'pitch': 10.0, 'pld': 1.0000, 'groove_depth': 2.50, 'form': 'trapezoidal', 'flank_angle': 40.0, 'groove_width': 5.30},
 }
 
 BELT_PROFILES = list(TIMING_BELTS)
@@ -288,6 +298,95 @@ def pulley_diameters(profile, teeth):
         'pitch_diameter': pitch_diameter,
         'outside_diameter': pitch_diameter - 2.0 * belt['pld'],
     }
+
+
+def pulley_groove(profile, teeth):
+    """
+    Everything needed to draw one groove of a timing pulley.
+
+    For a curvilinear profile the arc radius is SOLVED here rather than
+    tabulated. The groove is an arc that bottoms out at depth d on the
+    tooth centreline and breaks out of the outside diameter w apart, and
+    those three constrain each other. Writing
+
+        R    = outside radius,      Rr = R - depth
+        A    = sqrt(R^2 - (w/2)^2)  (how far out the breakout points sit)
+        Rc   = Rr + r               (arc centre, on the tooth centreline)
+
+    and requiring the breakout points to lie on both circles gives
+
+        r = (R^2 + Rr^2 - 2*Rr*A) / (2*(A - Rr))
+
+    Note this makes r depend slightly on the tooth count, through R.
+    That is not an artefact - it is why belt manufacturers publish groove
+    data per tooth count rather than one radius per profile.
+    """
+    belt = timing_belt(profile)
+    sizes = pulley_diameters(profile, teeth)
+
+    outside_radius = sizes['outside_diameter'] / 2.0
+    depth = belt['groove_depth']
+    width = belt['groove_width']
+    root_radius = outside_radius - depth
+    half = width / 2.0
+
+    if root_radius <= 0:
+        raise ValueError(
+            f"{teeth} teeth is too few for a {profile} groove - the groove "
+            f"would cut past the centre of the pulley"
+        )
+    if half >= outside_radius:
+        raise ValueError(f"{profile} groove is wider than the pulley")
+
+    # Grooves must not run into each other: some land has to survive.
+    # Defensive - no shipped profile can reach this, they all leave 29% or
+    # more even at the minimum of 6 teeth. It guards a profile added later
+    # or a groove_width edited upward.
+    arc_pitch = math.pi * sizes['outside_diameter'] / teeth
+    land = arc_pitch - width
+    if land <= 0.1 * arc_pitch:
+        raise ValueError(
+            f"{teeth} teeth leaves only {land:.2f} mm of land between "
+            f"{profile} grooves - use more teeth"
+        )
+
+    result = {
+        'form': belt['form'],
+        'pitch': belt['pitch'],
+        'pitch_diameter': sizes['pitch_diameter'],
+        'outside_diameter': sizes['outside_diameter'],
+        'outside_radius': outside_radius,
+        'root_radius': root_radius,
+        'depth': depth,
+        'width': width,
+        'half_width': half,
+        'breakout_x': math.sqrt(outside_radius ** 2 - half ** 2),
+        'land': land,
+    }
+
+    if belt['form'] == 'curvilinear':
+        breakout = result['breakout_x']
+        denominator = 2.0 * (breakout - root_radius)
+        if denominator <= 1e-9:
+            raise ValueError(
+                f"{profile} groove at {teeth} teeth has no valid arc - it is "
+                f"too deep for its width"
+            )
+        result['arc_radius'] = (
+            (outside_radius ** 2 + root_radius ** 2 - 2 * root_radius * breakout)
+            / denominator
+        )
+        result['arc_centre'] = root_radius + result['arc_radius']
+    else:
+        half_angle = math.radians(belt['flank_angle'] / 2.0)
+        result['flank_angle'] = belt['flank_angle']
+        result['bottom_half_width'] = half - depth * math.tan(half_angle)
+        if result['bottom_half_width'] <= 0:
+            raise ValueError(
+                f"{profile} flanks meet before reaching the bottom of the groove"
+            )
+
+    return result
 
 
 # --------------------------------------------------------------------------
@@ -450,6 +549,76 @@ def derive_spur_gear(values):
         'pressure_angle': values['pressure_angle'],
         'profile_shift': values['profile_shift'],
         'lightening_holes': int(values['lightening_holes']),
+        'keyway_width': keyway_width,
+        'keyway_depth': keyway_depth,
+    }
+
+
+def derive_timing_pulley(values):
+    """
+    Expand the timing pulley UI parameters.
+
+    The user picks a belt profile and a tooth count; the pitch, the PLD,
+    the groove form and the whole tooth geometry follow from the tables.
+    That is the point of the designation - nobody specifies a timing
+    pulley by its groove radius.
+    """
+    profile = str(values['profile']).strip()
+    teeth = int(values['teeth'])
+    bore = values['bore_diameter']
+    hub = values['hub_diameter']
+
+    if bore <= 0:
+        raise ValueError("Bore diameter must be positive")
+    if hub > 0 and hub <= bore:
+        raise ValueError(
+            f"Hub diameter {hub:g} must be larger than the bore {bore:g}, "
+            f"or 0 for no hub"
+        )
+
+    # Raises with a readable message on a tooth count the profile cannot
+    # carry, before the worker is ever launched.
+    groove = pulley_groove(profile, teeth)
+
+    if bore / 2.0 >= groove['root_radius']:
+        raise ValueError(
+            f"A {bore:g} mm bore breaks through the groove roots "
+            f"(root diameter is {2 * groove['root_radius']:.2f} mm)"
+        )
+    if hub and hub >= 2 * groove['root_radius']:
+        raise ValueError(
+            f"A {hub:g} mm hub would swallow the teeth "
+            f"(root diameter is {2 * groove['root_radius']:.2f} mm)"
+        )
+
+    style = str(values['flange_style']).strip().lower()
+    if style not in ('both', 'one', 'none'):
+        raise ValueError("Flanges must be 'both', 'one' or 'none'")
+
+    # Flanges are not a standardised dimension - they just have to stand
+    # far enough proud of the belt to keep it on. Sized off the tooth
+    # depth so they scale with the profile.
+    flange_diameter = groove['outside_diameter'] + 5.0 * groove['depth']
+    flange_thickness = max(1.0, 0.2 * groove['pitch'])
+
+    if bore > _KEY_MIN_SHAFT:
+        key = parallel_key(bore)
+        keyway_width = key['width']
+        keyway_depth = key['hub_depth']    # t2 - this is a hub, not a shaft
+    else:
+        keyway_width = 0.0
+        keyway_depth = 0.0
+
+    return {
+        'profile': profile,
+        'teeth': teeth,
+        'belt_width': values['belt_width'],
+        'bore_diameter': bore,
+        'hub_diameter': hub,
+        'hub_length': values['hub_length'],
+        'flange_style': style,
+        'flange_diameter': flange_diameter,
+        'flange_thickness': flange_thickness,
         'keyway_width': keyway_width,
         'keyway_depth': keyway_depth,
     }
