@@ -438,6 +438,76 @@ def _cross_section(shape, height=None):
     return [face for face in cut.Faces if face.Area > 1e-6]
 
 
+def _cut_through_a_tooth(shape, teeth):
+    """
+    Section a toothed part where the plane crosses a TOOTH, not a gap.
+
+    Whether the cutting plane lands on a tooth or between two is an
+    accident of how the part happens to be built. A 24 tooth gear has a
+    tooth on the axis and sections through it; an HTD5M pulley has a
+    groove there and sections through that, so its teeth vanish from the
+    section entirely while the gear's are shown. Same drawing set, two
+    different conventions, for no reason a reader could work out.
+
+    Turning the part half a tooth pitch swaps the two, so both are cut
+    and the deeper one - more material - is the one through the tooth.
+    """
+    best = _cross_section(shape)
+    if not teeth or teeth < 3:
+        return best
+
+    best_area = sum(face.Area for face in best)
+    turned = shape.copy()
+    turned.rotate(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1),
+                  180.0 / teeth)
+    other = _cross_section(turned)
+    if sum(face.Area for face in other) > best_area * 1.001:
+        return other
+    return best
+
+
+def _tooth_count(values):
+    """Tooth count from a part's parameters, if it has one."""
+    for key in ('num_teeth', 'teeth'):
+        value = values.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return int(value)
+    return None
+
+
+def _symmetrise_section(faces):
+    """
+    Draw a toothed section as if the plane cut a tooth on BOTH sides.
+
+    With an even tooth count it already does - a 24 tooth gear has a
+    tooth at 0 and at 180, so the cut is symmetric and this changes
+    nothing. With an ODD count it cannot: a 19 tooth sprocket has a tooth
+    on one side of the axis and a roller seat on the other, so the honest
+    section is 41.9 mm one way and 34.3 mm the other. Geometrically true,
+    and wrong on a drawing - the part is symmetric and a reader will take
+    a lopsided section as a mistake.
+
+    The convention is that teeth are rotated into the cutting plane, so
+    the deeper side is mirrored across the axis. That is what a draughtsman
+    does by hand and what this does here.
+    """
+    left = [face for face in faces if face.BoundBox.XMax <= 1e-6]
+    right = [face for face in faces if face.BoundBox.XMin >= -1e-6]
+    if not left or not right or len(left) + len(right) != len(faces):
+        # Something straddles the axis; leave it alone.
+        return faces
+
+    left_reach = max(abs(face.BoundBox.XMin) for face in left)
+    right_reach = max(face.BoundBox.XMax for face in right)
+    if abs(left_reach - right_reach) <= 0.01 * max(left_reach, right_reach, 1e-9):
+        return faces
+
+    keep = left if left_reach > right_reach else right
+    mirrored = [face.mirror(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(1, 0, 0))
+                for face in keep]
+    return list(keep) + mirrored
+
+
 def _section_polygons(faces, samples=64):
     """
     Section faces as (u, v) polygons - outer boundary first, then holes.
@@ -1295,7 +1365,14 @@ def create_drawing(shape, part_type, params, output_dir,
 
         # A sectioned part measures its front view off the real cut face
         # rather than off the outside silhouette.
-        section_faces = _cross_section(shape) if section else None
+        section_faces = None
+        if section:
+            section_faces = (_cut_through_a_tooth(shape, _tooth_count(params))
+                             if hatch_limit else _cross_section(shape))
+        if section_faces and hatch_limit:
+            # Toothed: show the teeth rotated into the plane so the
+            # section is symmetric, as a draughtsman would.
+            section_faces = _symmetrise_section(section_faces)
         if section_faces:
             measurements['FrontView'] = _section_measure(section_faces)
 

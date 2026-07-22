@@ -1915,6 +1915,97 @@ def test_teeth_are_not_hatched():
             raise AssertionError(f"{part_id}: the teeth vanished from the outline")
 
 
+def test_toothed_sections_come_out_symmetric():
+    """
+    A toothed part is symmetric, so its section must look symmetric.
+
+    With an even tooth count it already does - a 24 tooth gear has a
+    tooth at 0 and at 180. An ODD count cannot: a 19 tooth sprocket has
+    a tooth one side of the axis and a roller seat the other, giving an
+    honest section 41.9 mm one way and 34.3 mm the other. True to that
+    exact plane, and wrong on a drawing, because a reader takes a
+    lopsided section of a symmetric part as a mistake.
+
+    Convention rotates the teeth into the plane, so the deeper side is
+    mirrored across the axis.
+    """
+    import lib_techdraw
+
+    for part_id in ('spur_gear', 'sprocket', 'timing_pulley'):
+        spec = parts_catalog.get_part(part_id)
+        raw = [str(p['default']) for p in spec['params']]
+        args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+        shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+        faces = lib_techdraw._symmetrise_section(
+            lib_techdraw._cross_section(shape))
+
+        left = max((abs(f.BoundBox.XMin) for f in faces
+                    if f.BoundBox.XMax <= 1e-6), default=0.0)
+        right = max((f.BoundBox.XMax for f in faces
+                     if f.BoundBox.XMin >= -1e-6), default=0.0)
+        if abs(left - right) > 0.01 * max(left, right, 1e-9):
+            raise AssertionError(
+                f"{part_id}: section reaches {left:.2f} one side and "
+                f"{right:.2f} the other")
+
+    # An odd count is the case that needs the mirroring, so check the
+    # raw cut really is lopsided - otherwise this test proves nothing.
+    spec = parts_catalog.get_part('sprocket')
+    raw = [str(p['default']) for p in spec['params']]
+    args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+    sprocket = parts_catalog.load_factory(spec)(*args, **kwargs)
+    raw_faces = lib_techdraw._cross_section(sprocket)
+    raw_left = max(abs(f.BoundBox.XMin) for f in raw_faces
+                   if f.BoundBox.XMax <= 1e-6)
+    raw_right = max(f.BoundBox.XMax for f in raw_faces
+                    if f.BoundBox.XMin >= -1e-6)
+    if abs(raw_left - raw_right) < 1.0:
+        raise AssertionError(
+            "the 19 tooth sprocket's raw cut is already symmetric - this "
+            "test is no longer exercising the mirroring")
+
+
+def test_section_always_cuts_through_a_tooth():
+    """
+    Every toothed part sections through a TOOTH, never a gap.
+
+    Whether the plane lands on a tooth is otherwise an accident of how
+    the part was built. A 24 tooth gear happens to have a tooth on the
+    axis and sectioned through it; an HTD5M pulley has a groove there, so
+    its teeth vanished from the section while the gear's were shown -
+    two conventions in one drawing set, for no reason a reader could
+    work out. The part is turned half a pitch when that is the deeper
+    cut.
+    """
+    import lib_techdraw
+
+    cases = {
+        'spur_gear': lambda v: standards.gear_geometry(
+            v['module'], int(v['num_teeth']), v['pressure_angle'],
+            v['profile_shift'])['tip_radius'],
+        'sprocket': lambda v: standards.sprocket_geometry(
+            v['chain'], int(v['teeth']))['outside_radius'],
+        'timing_pulley': lambda v: standards.pulley_groove(
+            str(v['profile']), int(v['teeth']))['outside_radius'],
+    }
+    for part_id, tip_of in cases.items():
+        spec = parts_catalog.get_part(part_id)
+        raw = [str(p['default']) for p in spec['params']]
+        args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+        shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+        faces = lib_techdraw._symmetrise_section(
+            lib_techdraw._cut_through_a_tooth(
+                shape, lib_techdraw._tooth_count(values)))
+        reach = max(max(abs(f.BoundBox.XMin), f.BoundBox.XMax) for f in faces)
+
+        if reach < tip_of(values) - 0.4:
+            raise AssertionError(
+                f"{part_id}: section only reaches {reach:.2f}, short of the "
+                f"tip at {tip_of(values):.2f} - it cut a gap, not a tooth")
+
+
 def test_solid_shafts_are_not_sectioned():
     """
     A solid shaft is shown as an outside view, by the same convention
@@ -2136,6 +2227,8 @@ GEOMETRY_TESTS = [
     test_hatch_never_fills_a_void,
     test_section_cuts_through_the_middle_of_the_part,
     test_teeth_are_not_hatched,
+    test_toothed_sections_come_out_symmetric,
+    test_section_always_cuts_through_a_tooth,
     test_annotation_stays_out_of_the_title_block,
     test_section_cuts_exactly_where_it_should,
     test_section_is_hatched_and_labelled,
