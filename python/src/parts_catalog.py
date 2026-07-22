@@ -3,25 +3,21 @@ Single source of truth for every part this generator can build.
 
 This module is deliberately FreeCAD-free at import time: it holds only data
 plus dotted references to the geometry functions, so it can be imported by
-plain CPython (to emit parts_config.json for LabVIEW) *and* by
-freecad_worker.py running inside FreeCAD's own interpreter.
+LabVIEW's own plain-CPython session *and* by freecad_worker.py running
+inside FreeCAD's interpreter.
 
-Adding a new part is now a two-step job with no LabVIEW edit at all:
+Adding a new part is a two-step job with no LabVIEW edit at all:
   1. Write the geometry function in one of the lib_*.py modules.
-  2. Add an entry to CATALOG below and re-run:  python parts_catalog.py
+  2. Add an entry to CATALOG below.
 
-The regenerated parts_config.json is what LabVIEW reads on startup to build
-its Category / Part combo boxes and its parameter guide.
+LabVIEW builds its Category / Part combo boxes and its parameter guide by
+asking labview_api at startup, so a new entry shows up on the next run
+with no file to regenerate and nothing to rebuild.
 """
 
 import importlib
-import json
-import os
-
-import paths
 
 CONFIG_VERSION = 1
-CONFIG_FILENAME = 'parts_config.json'
 
 # Display order of the categories in the LabVIEW "Category" combo box.
 # A part whose "category" is not listed here is appended under its own
@@ -66,8 +62,6 @@ METRIC_SIZES = ['M4', 'M5', 'M6', 'M8', 'M10']
 #   drawing     - True  -> also attempt a TechDraw PDF for this part
 #   thread_note - optional str.format template evaluated against the
 #                 parameter values, printed on the drawing
-#   extra_args  - fixed trailing positional args appended after the user's
-#                 parameters (some older lib functions take an unused p4)
 #   derive      - optional "module:function" that expands the handful of
 #                 parameters the UI collects into the full argument set the
 #                 geometry function takes. See resolve_args below. Lets a
@@ -158,24 +152,22 @@ CATALOG = {
     'spacer': {
         'label': 'Spacer / Washer',
         'category': 'Fasteners',
-        'factory': 'lib_fasteners:vytvor_podlozku',
+        'factory': 'lib_fasteners:create_washer',
         'sharp': False,
         'drawing': True,
         'section': True,
-        'extra_args': [0],
         'params': [
             _f('inner_diameter', 'Inner diameter', 8.4),
             _f('outer_diameter', 'Outer diameter', 16.0),
             _f('thickness', 'Thickness', 1.6),
         ],
     },
-    'hridel': {
+    'flanged_shaft': {
         'label': 'Shaft with Flange',
         'category': 'Shafts & Flanges',
-        'factory': 'lib_fasteners:vytvor_hridel',
+        'factory': 'lib_fasteners:create_flanged_shaft',
         'sharp': False,
         'drawing': True,
-        'extra_args': [0],
         'params': [
             _f('flange_radius', 'Flange radius', 20.0),
             _f('shaft_radius', 'Shaft radius', 8.0),
@@ -282,7 +274,7 @@ CATALOG = {
     'l_bracket': {
         'label': 'L-Bracket',
         'category': 'Enclosures',
-        'factory': 'lib_fasteners:vytvor_l_profil',
+        'factory': 'lib_fasteners:create_l_bracket',
         'sharp': True,
         'drawing': True,
         'params': [
@@ -295,7 +287,7 @@ CATALOG = {
     'housing': {
         'label': 'Box Housing',
         'category': 'Enclosures',
-        'factory': 'lib_fasteners:vytvor_housing',
+        'factory': 'lib_fasteners:create_box_housing',
         'sharp': True,
         'drawing': True,
         'section': True,
@@ -490,9 +482,8 @@ def coerce_args(spec, raw_args):
     Turn the list of strings LabVIEW sent into correctly typed positional
     arguments, validating against the same metadata the UI was built from.
 
-    Returns (call_args, named_values) where call_args includes any
-    'extra_args' and named_values maps parameter name -> user value (used
-    for the drawing's parameter block).
+    Returns (call_args, named_values) where named_values maps parameter
+    name -> user value (used for the drawing's parameter block).
     """
     params = spec['params']
     if len(raw_args) < len(params):
@@ -526,7 +517,7 @@ def coerce_args(spec, raw_args):
         values.append(value)
         named[param['name']] = value
 
-    return values + list(spec.get('extra_args', [])), named
+    return values, named
 
 
 def resolve_args(spec, raw_args):
@@ -660,18 +651,15 @@ def build_config():
     }
 
 
-def write_config(output_dir=None):
-    output_dir = output_dir or paths.output_dir()
-    path = os.path.join(output_dir, CONFIG_FILENAME)
-    with open(path, 'w', encoding='utf-8') as handle:
-        json.dump(build_config(), handle, indent=2, ensure_ascii=False)
-        handle.write('\n')
-    return path
-
-
 if __name__ == '__main__':
-    written = write_config()
+    # Running this module is a catalog self-check: it imports every entry,
+    # resolves the metadata the UI is built from, and prints what it found.
+    # It writes nothing - LabVIEW asks labview_api for the catalog at
+    # startup rather than reading a generated file.
     config = build_config()
+    for category in config['categories']:
+        print(f"{category['name']}:")
+        for part in category['parts']:
+            print(f"    {part['id']:<20} {len(part['params'])} params")
     parts = sum(len(c['parts']) for c in config['categories'])
-    print(f"Wrote {written}")
-    print(f"{len(config['categories'])} categories, {parts} parts")
+    print(f"\n{len(config['categories'])} categories, {parts} parts")

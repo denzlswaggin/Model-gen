@@ -16,9 +16,10 @@ Part.Face that throws - usually only at a tooth count nobody tried by
 hand. Building every part at its defaults after each change is the
 cheapest way to catch that.
 
-No pytest: this project has no test dependency and the existing
-test_model.py / test_drawing.py are plain scripts, so this matches.
-Exits non-zero if anything fails, which is what a build step wants.
+No pytest: this project has no runtime dependencies and adding a test-only
+one would mean FreeCAD's bundled interpreter needed packages installed
+into it. A plain script runs anywhere the app runs. Exits non-zero if
+anything fails, which is what a build step wants.
 """
 
 import math
@@ -1487,7 +1488,7 @@ def test_washer_is_built_to_its_stated_diameters():
     there instead of what the parameters claimed.
     """
     import lib_fasteners
-    washer = lib_fasteners.vytvor_podlozku(8.4, 16.0, 1.6, 0)
+    washer = lib_fasteners.create_washer(8.4, 16.0, 1.6)
 
     close(washer.BoundBox.XLength, 16.0, tolerance=1e-6,
           what='washer outside diameter')
@@ -2299,7 +2300,7 @@ def test_solid_shafts_are_not_sectioned():
     that leaves teeth and bolts unhatched. Its keyway and circlip groove
     are visible externally anyway.
     """
-    for part_id in ('stepped_shaft', 'hridel'):
+    for part_id in ('stepped_shaft', 'flanged_shaft'):
         if parts_catalog.get_part(part_id).get('section'):
             raise AssertionError(
                 f"{part_id} is a solid shaft and must not be sectioned")

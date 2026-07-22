@@ -56,6 +56,7 @@ shared code:
 | Key | What it does |
 | --- | --- |
 | `derive` | Expands a designation into a full argument set — `6205` becomes bore, OD, width, ball size and count |
+| `thread_note` | Template evaluated against the parameters and printed on the drawing |
 | `data_table` | Cutting data for the drawing: module, teeth, pitch, things no dimension line can carry |
 | `fits` | ISO 286 class per parameter, so a bore is drawn `⌀20 H7` rather than `⌀20` |
 | `section` | Draws the front view as a hatched longitudinal section |
@@ -111,21 +112,21 @@ What ends up on a sheet:
 
 The model appears in the 3D preview, and everything is written to `python/output/`.
 
-FreeCAD 1.1 is expected at `C:\Program Files\FreeCAD 1.1`. If yours lives elsewhere, change
-`FREECAD_PYTHON` at the top of `python/src/main_generator.py`.
+FreeCAD is found automatically in the usual install locations. If yours lives somewhere else, point
+the `MODELGEN_FREECAD_PYTHON` environment variable at its `bin\python.exe` — no edit needed.
 
 ### Layout
 
 ```
 python/src/      every .py, plus the drawing template
-python/output/   models, drawings, generated catalog config
+python/output/   generated models and drawings
 docs/            LabVIEW screenshots and example drawings
 ```
 
 ### Adding a part
 
-Write the geometry function in one of the `lib_*.py` modules, add an entry to `CATALOG`, and run
-`python parts_catalog.py`. It appears in the UI immediately — no LabVIEW edit. The pillow block was
+Write the geometry function in one of the `lib_*.py` modules and add an entry to `CATALOG`. It
+appears in the UI on the next run — no LabVIEW edit, and nothing to regenerate. The pillow block was
 added exactly that way, as a test of the claim.
 
 ### Tests

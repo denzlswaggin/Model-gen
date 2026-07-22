@@ -1412,7 +1412,8 @@ def create_drawing(shape, part_type, params, output_dir,
         page = doc.addObject('TechDraw::DrawPage', 'Page')
         page.Template = template_obj
 
-        # DŮLEŽITÉ: nejprve addView, až pak souřadnice.
+        # IMPORTANT: addView first, coordinates only afterwards. TechDraw
+        # silently discards X and Y set before the view is on the page.
         directions = [
             ('FrontView', FreeCAD.Vector(0, -1, 0)),
             ('TopView', FreeCAD.Vector(0, 0, -1)),

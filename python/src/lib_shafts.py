@@ -1,8 +1,8 @@
 """
 Shafts.
 
-Supersedes vytvor_hridel in lib_fasteners, which is a cylinder sitting on
-a disc. A shaft that is actually used in a machine is defined by the
+Supersedes create_flanged_shaft in lib_fasteners, which is a cylinder
+sitting on a disc. A shaft that is actually used in a machine is defined by the
 features this one has and that one does not: the steps that locate the
 parts riding on it, the fillets in the shoulder corners that stop it
 snapping there, the keyway that transmits the torque, the retaining ring

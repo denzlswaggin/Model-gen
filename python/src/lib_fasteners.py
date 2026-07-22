@@ -24,54 +24,62 @@ SOCKET_HEAD_SCREWS = {
     'M10': (10.0, 16.0, 10.0, 8.0)
 }
 
+# Disc thickness of the flanged shaft's base. Not a standard dimension -
+# the part predates the catalog and never exposed it as a parameter.
+FLANGE_THICKNESS = 2.0
+
 def create_precision_shoulder_screw(d, b, ds, l, dk, k, s, t, r1, g1, g2, chamf):
     """
-    ISO 7379 Precision Shoulder Screw (Lícovaný šroub).
-    Generováno pokročilou metodou rotace 2D profilu pro absolutní přesnost
-    včetně odlehčovacích zápichů a přechodových rádiusů.
+    ISO 7379 precision shoulder screw.
+
+    Built by revolving a 2D half-section, which is what gets the relief
+    undercuts and the transition radii exactly right - they are turned
+    features on the real screw, so a revolved profile is the honest way
+    to model them.
     """
-    # 1. Definice 2D profilu (polovina řezu šroubu)
-    # Počátek osy Z (0) je přesně na spodní hraně hlavy (začátek dříku)
-    
-    # Hloubka zápichu závitu (odhad pro vizualizaci, např. 0.6 mm pod úroveň závitu)
-    thread_undercut_r = (d / 2.0) - 0.6 
-    
-    body_profilu = [
-        FreeCAD.Vector(0, 0, k),                           # Střed vršku hlavy
-        FreeCAD.Vector(dk/2.0, 0, k),                      # Vnější hrana hlavy nahoře
-        FreeCAD.Vector(dk/2.0, 0, 0),                      # Vnější hrana hlavy dole
-        
-        # Detail zápichu a rádiusu pod hlavou (g1, r1)
-        FreeCAD.Vector((ds/2.0) - g1, 0, 0),               # Začátek zápichu pod hlavou
-        FreeCAD.Vector((ds/2.0) - g1, 0, -r1),             # Hloubka zápichu
-        FreeCAD.Vector(ds/2.0, 0, -2.0 * r1),              # Přechod zpět na dřík (zjednodušený rádius)
-        
-        # Lícovaný dřík
-        FreeCAD.Vector(ds/2.0, 0, -l + g2),                # Dřík končí u zápichu před závitem
-        
-        # Zápich závitu (g2)
-        FreeCAD.Vector(thread_undercut_r, 0, -l + g2),     # Zanoření do zápichu závitu
-        FreeCAD.Vector(thread_undercut_r, 0, -l),          # Spodek zápichu závitu
-        
-        # Závitová část
-        FreeCAD.Vector(d/2.0, 0, -l),                      # Začátek vnějšího průměru závitu
-        FreeCAD.Vector(d/2.0, 0, -l - b + chamf),          # Konec závitu těsně před sražením
-        
-        # Sražení konce šroubu (30° podle výkresu -> tan(30) = ~0.577)
-        FreeCAD.Vector((d/2.0) - (chamf * 0.577), 0, -l - b), 
-        
-        # Návrat na středovou osu a uzavření polygonu
-        FreeCAD.Vector(0, 0, -l - b),                      # Úplný spodek na ose Z
-        FreeCAD.Vector(0, 0, k)                            # Zpět na začátek
+    # 1. The 2D profile (one half of the screw's section).
+    # z=0 sits exactly on the underside of the head, where the shank starts.
+
+    # Depth of the thread undercut. Approximated for visualisation:
+    # 0.6 mm below the thread crest.
+    thread_undercut_r = (d / 2.0) - 0.6
+
+    profile = [
+        FreeCAD.Vector(0, 0, k),                           # Centre of the head's top face
+        FreeCAD.Vector(dk/2.0, 0, k),                      # Outer edge of the head, top
+        FreeCAD.Vector(dk/2.0, 0, 0),                      # Outer edge of the head, bottom
+
+        # Undercut and radius beneath the head (g1, r1)
+        FreeCAD.Vector((ds/2.0) - g1, 0, 0),               # Undercut starts under the head
+        FreeCAD.Vector((ds/2.0) - g1, 0, -r1),             # Undercut depth
+        FreeCAD.Vector(ds/2.0, 0, -2.0 * r1),              # Back out to the shank (simplified radius)
+
+        # The ground shoulder
+        FreeCAD.Vector(ds/2.0, 0, -l + g2),                # Shank ends at the undercut before the thread
+
+        # Thread undercut (g2)
+        FreeCAD.Vector(thread_undercut_r, 0, -l + g2),     # Down into the thread undercut
+        FreeCAD.Vector(thread_undercut_r, 0, -l),          # Bottom of the thread undercut
+
+        # Threaded portion
+        FreeCAD.Vector(d/2.0, 0, -l),                      # Thread major diameter starts
+        FreeCAD.Vector(d/2.0, 0, -l - b + chamf),          # Thread ends just before the chamfer
+
+        # End chamfer (30 degrees per the standard -> tan(30) = ~0.577)
+        FreeCAD.Vector((d/2.0) - (chamf * 0.577), 0, -l - b),
+
+        # Back to the axis, closing the polygon
+        FreeCAD.Vector(0, 0, -l - b),                      # Very bottom, on the z axis
+        FreeCAD.Vector(0, 0, k)                            # Back to the start
     ]
 
-    # Vytvoření tělesa rotací
-    polygon = Part.makePolygon(body_profilu)
+    # Revolve the profile into a solid.
+    polygon = Part.makePolygon(profile)
     face = Part.Face(polygon)
     screw_body = face.revolve(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1), 360)
 
-    # 2. Vyříznutí imbusového šestihranu do hlavy
-    # Stejný postup jako u socket_screw, ale aplikovaný na naše orotované těleso
+    # 2. Cut the hex socket into the head - same approach as the socket
+    # head cap screw, applied to the revolved body.
     circumscribed_radius = (s / 2.0) / math.cos(math.pi / 6)
     hex_points = []
     for i in range(7):
@@ -79,13 +87,12 @@ def create_precision_shoulder_screw(d, b, ds, l, dk, k, s, t, r1, g1, g2, chamf)
         x = circumscribed_radius * math.cos(angle)
         y = circumscribed_radius * math.sin(angle)
         hex_points.append(FreeCAD.Vector(x, y, 0))
-    
+
     hex_face = Part.Face(Part.makePolygon(hex_points))
-    # Přidáme EPS k výšce nástroje pro čistý řez na horní stěně hlavy
+    # EPS on the tool height, for a clean cut at the head's top face.
     socket_tool = hex_face.extrude(FreeCAD.Vector(0, 0, t + EPS))
     socket_tool.translate(FreeCAD.Vector(0, 0, k - t))
 
-    # Finální operace
     result = screw_body.cut(socket_tool)
     return lib_common.finish(result)
 
@@ -96,9 +103,9 @@ def create_hex_bolt(thread_size, bolt_length):
     thread_dia, pitch, width_across_flats, head_height = METRIC_THREADS[thread_size]
     shaft_radius = thread_dia / 2.0
 
-    # Dřík: stejný trik jako u hřídele -> mírně zasahuje DO hlavy
-    # (ne jen na ni navazuje v jedné rovině), aby fuse měl jasný,
-    # ne koplanární průnik.
+    # Shank: the same trick as the flanged shaft - it reaches slightly
+    # INTO the head rather than merely meeting it on one plane, so the
+    # fuse has a clear, non-coplanar intersection to work with.
     shaft = Part.makeCylinder(shaft_radius, bolt_length + EPS)
 
     circumscribed_radius = (width_across_flats / 2.0) / math.cos(math.pi / 6)
@@ -112,7 +119,7 @@ def create_hex_bolt(thread_size, bolt_length):
     face = Part.Face(boundary)
     head = face.extrude(FreeCAD.Vector(0, 0, head_height))
 
-    # Přesah dolů o EPS, aby se dřík s hlavou překryl, ne jen dotýkal
+    # Overlap downward by EPS so shank and head intersect, not just touch.
     shaft.translate(FreeCAD.Vector(0, 0, head_height - EPS))
 
     bolt = head.fuse(shaft)
@@ -144,7 +151,7 @@ def create_socket_head_screw(thread_size, screw_length):
         raise ValueError("Socket depth would cut through the head")
 
     # Head sits at z: [0, head_height]. Shaft hangs below it, overlapping
-    # up into the head by EPS (same trick as vytvor_hridel/create_hex_bolt).
+    # up into the head by EPS (same trick as create_flanged_shaft).
     head = Part.makeCylinder(head_radius, head_height)
 
     shaft = Part.makeCylinder(shaft_radius, screw_length + EPS)
@@ -177,17 +184,28 @@ def create_socket_head_screw(thread_size, screw_length):
     return lib_common.finish(result)
 
 
-def vytvor_hridel(p1, p2, p3, p4):
-    priruba = Part.makeCylinder(p1, 2)
-    hridel = Part.makeCylinder(p2, p3 + EPS)
-    hridel.translate(FreeCAD.Vector(0, 0, 2 - EPS))
-    vysledek = priruba.fuse(hridel)
-    return lib_common.finish(vysledek)
-
-
-def vytvor_podlozku(p1, p2, p3, p4):
+def create_flanged_shaft(flange_radius, shaft_radius, shaft_height):
     """
-    Spacer / washer. p1 = inner DIAMETER, p2 = outer DIAMETER, p3 = thickness.
+    A plain shaft standing on a 2 mm disc flange. Radii, not diameters -
+    the catalog labels say so.
+
+    Superseded for real work by lib_shafts.create_stepped_shaft, which
+    does shoulders, fillets, keyways and circlip grooves. Kept because it
+    is the simplest part in the catalog and a useful smoke test.
+    """
+    flange = Part.makeCylinder(flange_radius, FLANGE_THICKNESS)
+
+    # Overlaps down into the flange by EPS so the fuse has volume to work
+    # with instead of two exactly coincident faces.
+    shaft = Part.makeCylinder(shaft_radius, shaft_height + EPS)
+    shaft.translate(FreeCAD.Vector(0, 0, FLANGE_THICKNESS - EPS))
+
+    return lib_common.finish(flange.fuse(shaft))
+
+
+def create_washer(inner_diameter, outer_diameter, thickness):
+    """
+    Spacer / washer, to DIN 125 proportions.
 
     Both diameters are halved because makeCylinder takes a radius. They
     were not, so every washer came out at exactly twice its stated size -
@@ -197,24 +215,44 @@ def vytvor_podlozku(p1, p2, p3, p4):
     radii. It only showed up once the drawings started dimensioning what
     was actually there rather than what the parameters claimed.
     """
-    vnejsi_valec = Part.makeCylinder(p2 / 2.0, p3)
-    vnitrni_valec = Part.makeCylinder(p1 / 2.0, p3 + 2 * EPS)
-    vnitrni_valec.translate(FreeCAD.Vector(0, 0, -EPS))
-    vysledek = vnejsi_valec.cut(vnitrni_valec)
-    return lib_common.finish(vysledek)
+    disc = Part.makeCylinder(outer_diameter / 2.0, thickness)
+
+    bore = Part.makeCylinder(inner_diameter / 2.0, thickness + 2 * EPS)
+    bore.translate(FreeCAD.Vector(0, 0, -EPS))
+
+    return lib_common.finish(disc.cut(bore))
 
 
-def vytvor_l_profil(p1, p2, p3, p4):
-    plny_blok = Part.makeBox(p1, p2, p3)
-    vyrez = Part.makeBox((p1 - p4) + EPS, p2 + 2 * EPS, (p3 - p4) + EPS)
-    vyrez.translate(FreeCAD.Vector(p4, -EPS, p4))
-    vysledek = plny_blok.cut(vyrez)
-    return lib_common.finish(vysledek)
+def create_l_bracket(length, width, height, thickness):
+    """
+    An L-section bracket: a solid block with the inner corner removed,
+    leaving one horizontal and one vertical leg of `thickness`.
+    """
+    block = Part.makeBox(length, width, height)
+
+    # Cut the inner corner out. Overruns in width (both ends) and in the
+    # +x/+z directions so only the two legs survive, with no skin left
+    # behind at the open faces.
+    corner = Part.makeBox((length - thickness) + EPS,
+                          width + 2 * EPS,
+                          (height - thickness) + EPS)
+    corner.translate(FreeCAD.Vector(thickness, -EPS, thickness))
+
+    return lib_common.finish(block.cut(corner))
 
 
-def vytvor_housing(p1, p2, p3, p4):
-    vnejsi = Part.makeBox(p1, p2, p3)
-    vnitrni = Part.makeBox(p1 - 2 * p4, p2 - 2 * p4, p3 - p4 + EPS)
-    vnitrni.translate(FreeCAD.Vector(p4, p4, p4))
-    vysledek = vnejsi.cut(vnitrni)
-    return lib_common.finish(vysledek)
+def create_box_housing(outer_length, outer_width, total_height, wall_thickness):
+    """
+    An open-topped rectangular housing: walls of `wall_thickness` all
+    round, a floor of the same, and no lid.
+    """
+    outer = Part.makeBox(outer_length, outer_width, total_height)
+
+    # The cavity runs EPS past the top face so the housing is open, and
+    # stops at the floor thickness on every other side.
+    cavity = Part.makeBox(outer_length - 2 * wall_thickness,
+                          outer_width - 2 * wall_thickness,
+                          total_height - wall_thickness + EPS)
+    cavity.translate(FreeCAD.Vector(wall_thickness, wall_thickness, wall_thickness))
+
+    return lib_common.finish(outer.cut(cavity))
