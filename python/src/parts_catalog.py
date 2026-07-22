@@ -18,6 +18,8 @@ import importlib
 import json
 import os
 
+import paths
+
 CONFIG_VERSION = 1
 CONFIG_FILENAME = 'parts_config.json'
 
@@ -659,7 +661,7 @@ def build_config():
 
 
 def write_config(output_dir=None):
-    output_dir = output_dir or os.path.dirname(os.path.abspath(__file__))
+    output_dir = output_dir or paths.output_dir()
     path = os.path.join(output_dir, CONFIG_FILENAME)
     with open(path, 'w', encoding='utf-8') as handle:
         json.dump(build_config(), handle, indent=2, ensure_ascii=False)

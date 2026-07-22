@@ -12,6 +12,8 @@ This project is a Model-Driven Engineering application. It uses \*\*LabVIEW\*\* 
 
 \*   \*\*Frontend:\*\* LabVIEW handles user input and calls Python via command line (passing parameters as string arguments).
 
+\*   \*\*Layout:\*\* `python/src/` holds every `.py` and the drawing template - things a human wrote. `python/output/` holds models, drawings and the generated `parts\_config.json` - things the generator wrote. `paths.py` states that split in one place; nothing else should derive an output directory from `\_\_file\_\_`.
+
 \*   \*\*`freecad\_worker.py`:\*\* The main dispatcher script. It parses CLI arguments, routes them to the correct part-generation function, and triggers exports.
 
 \*   \*\*Generator Libraries:\*\*

@@ -8,7 +8,7 @@
         {
           "id": "hex_bolt",
           "label": "Hex Bolt",
-          "drawing": false,
+          "drawing": true,
           "param_count": 2,
           "params": [
             {
@@ -44,7 +44,7 @@
         {
           "id": "socket_screw",
           "label": "Socket Head Cap Screw (DIN 912)",
-          "drawing": false,
+          "drawing": true,
           "param_count": 2,
           "params": [
             {
@@ -220,7 +220,7 @@
         {
           "id": "spacer",
           "label": "Spacer / Washer",
-          "drawing": false,
+          "drawing": true,
           "param_count": 3,
           "params": [
             {
@@ -266,7 +266,7 @@
         {
           "id": "hridel",
           "label": "Shaft with Flange",
-          "drawing": false,
+          "drawing": true,
           "param_count": 3,
           "params": [
             {
@@ -307,7 +307,7 @@
         {
           "id": "stepped_shaft",
           "label": "Stepped Transmission Shaft",
-          "drawing": false,
+          "drawing": true,
           "param_count": 17,
           "params": [
             {
@@ -506,9 +506,83 @@
           ]
         },
         {
+          "id": "ball_bearing",
+          "label": "Deep Groove Ball Bearing (DIN 625)",
+          "drawing": true,
+          "param_count": 3,
+          "params": [
+            {
+              "name": "designation",
+              "label": "Bearing",
+              "type": "enum",
+              "unit": "",
+              "default": "6205",
+              "options": [
+                "6000",
+                "6001",
+                "6002",
+                "6003",
+                "6004",
+                "6005",
+                "6006",
+                "6007",
+                "6008",
+                "6200",
+                "6201",
+                "6202",
+                "6203",
+                "6204",
+                "6205",
+                "6206",
+                "6207",
+                "6208",
+                "6300",
+                "6301",
+                "6302",
+                "6303",
+                "6304",
+                "6305",
+                "6306",
+                "6307",
+                "6308",
+                "6310"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "1. Bearing (6000|6001|6002|6003|6004|6005|6006|6007|6008|6200|6201|6202|6203|6204|6205|6206|6207|6208|6300|6301|6302|6303|6304|6305|6306|6307|6308|6310)"
+            },
+            {
+              "name": "shields",
+              "label": "Closure",
+              "type": "enum",
+              "unit": "",
+              "default": "open",
+              "options": [
+                "open",
+                "zz",
+                "2rs"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "2. Closure (open|zz|2rs)"
+            },
+            {
+              "name": "clearance",
+              "label": "Extra ball clearance",
+              "type": "float",
+              "unit": "mm",
+              "default": "0.0",
+              "options": [],
+              "min": 0.0,
+              "max": 2.0,
+              "guide": "3. Extra ball clearance [mm]"
+            }
+          ]
+        },
+        {
           "id": "flange",
           "label": "Circular Flange",
-          "drawing": false,
+          "drawing": true,
           "param_count": 6,
           "params": [
             {
@@ -582,7 +656,7 @@
         {
           "id": "pillow_block",
           "label": "Pillow Block Bearing Housing",
-          "drawing": false,
+          "drawing": true,
           "param_count": 10,
           "params": [
             {
@@ -705,7 +779,7 @@
         {
           "id": "spur_gear",
           "label": "Involute Spur Gear (ISO 53)",
-          "drawing": false,
+          "drawing": true,
           "param_count": 9,
           "params": [
             {
@@ -810,9 +884,141 @@
           ]
         },
         {
+          "id": "helical_gear",
+          "label": "Involute Helical Gear (ISO 53)",
+          "drawing": true,
+          "param_count": 11,
+          "params": [
+            {
+              "name": "normal_module",
+              "label": "Normal module mn",
+              "type": "float",
+              "unit": "mm",
+              "default": "2.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "1. Normal module mn [mm]"
+            },
+            {
+              "name": "num_teeth",
+              "label": "Number of teeth",
+              "type": "int",
+              "unit": "",
+              "default": "24",
+              "options": [],
+              "min": 6.0,
+              "max": 200.0,
+              "guide": "2. Number of teeth"
+            },
+            {
+              "name": "helix_angle",
+              "label": "Helix angle",
+              "type": "float",
+              "unit": "deg",
+              "default": "20.0",
+              "options": [],
+              "min": 0.0,
+              "max": 44.0,
+              "guide": "3. Helix angle [deg]"
+            },
+            {
+              "name": "hand",
+              "label": "Hand",
+              "type": "enum",
+              "unit": "",
+              "default": "right",
+              "options": [
+                "right",
+                "left"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "4. Hand (right|left)"
+            },
+            {
+              "name": "face_width",
+              "label": "Face width",
+              "type": "float",
+              "unit": "mm",
+              "default": "20.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "5. Face width [mm]"
+            },
+            {
+              "name": "bore_diameter",
+              "label": "Bore diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "12.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "6. Bore diameter [mm]"
+            },
+            {
+              "name": "hub_diameter",
+              "label": "Hub diameter (0 = none)",
+              "type": "float",
+              "unit": "mm",
+              "default": "24.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "7. Hub diameter (0 = none) [mm]"
+            },
+            {
+              "name": "hub_length",
+              "label": "Hub protrusion",
+              "type": "float",
+              "unit": "mm",
+              "default": "8.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "8. Hub protrusion [mm]"
+            },
+            {
+              "name": "pressure_angle",
+              "label": "Normal pressure angle",
+              "type": "float",
+              "unit": "deg",
+              "default": "20.0",
+              "options": [],
+              "min": 10.0,
+              "max": 30.0,
+              "guide": "9. Normal pressure angle [deg]"
+            },
+            {
+              "name": "profile_shift",
+              "label": "Profile shift x (modules)",
+              "type": "float",
+              "unit": "",
+              "default": "0.0",
+              "options": [],
+              "min": -1.0,
+              "max": 1.0,
+              "guide": "10. Profile shift x (modules)"
+            },
+            {
+              "name": "lightening_holes",
+              "label": "Lightening holes (0 = none)",
+              "type": "int",
+              "unit": "",
+              "default": "0",
+              "options": [],
+              "min": 0.0,
+              "max": 24.0,
+              "guide": "11. Lightening holes (0 = none)"
+            }
+          ]
+        },
+        {
           "id": "timing_pulley",
           "label": "Timing Belt Pulley (HTD / GT / T)",
-          "drawing": false,
+          "drawing": true,
           "param_count": 7,
           "params": [
             {
@@ -908,7 +1114,7 @@
         {
           "id": "sprocket",
           "label": "Roller Chain Sprocket (ISO 606)",
-          "drawing": false,
+          "drawing": true,
           "param_count": 6,
           "params": [
             {
@@ -1117,7 +1323,7 @@
         {
           "id": "l_bracket",
           "label": "L-Bracket",
-          "drawing": false,
+          "drawing": true,
           "param_count": 4,
           "params": [
             {
@@ -1169,7 +1375,7 @@
         {
           "id": "housing",
           "label": "Box Housing",
-          "drawing": false,
+          "drawing": true,
           "param_count": 4,
           "params": [
             {

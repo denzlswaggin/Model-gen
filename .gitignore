@@ -9,14 +9,18 @@
 drawing_*.svg
 drawing_*.dxf
 
+# Generated output now lives in one place. python/output/parts_config.json
+# is generated too but stays tracked - see the note below.
+python/output/
+
 # --- Python -----------------------------------------------------------
 __pycache__/
 *.py[cod]
 
-# NOTE: python/parts_config.json is GENERATED but intentionally NOT
-# ignored. It is small, text, diffable, and LabVIEW reads it at runtime,
-# so committing it keeps the app runnable straight from a clone and makes
-# catalog changes reviewable in the diff.
+# python/output/parts_config.json is generated but intentionally NOT
+# ignored: it is small, text and diffable, so committing it makes catalog
+# changes reviewable in the diff. Hence the un-ignore.
+!python/output/parts_config.json
 
 # --- LabVIEW local / machine-specific state ---------------------------
 # .lvlps  = per-user project settings

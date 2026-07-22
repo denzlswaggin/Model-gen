@@ -31,6 +31,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import parts_catalog
+import paths
 
 ROW = '\n'
 COL = '\t'
@@ -208,7 +209,7 @@ def drawing_paths(part_id):
     spec = parts_catalog.get_part(part_id)
     if not spec.get('drawing'):
         return ''
-    base = os.path.join(_HERE, f"drawing_{part_id}")
+    base = paths.output(f"drawing_{part_id}")
     return _table([(base + '.svg', base + '.dxf')])
 
 

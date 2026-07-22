@@ -1,5 +1,9 @@
 import FreeCAD
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths
 import lib_fasteners
 import lib_techdraw
 
@@ -17,7 +21,7 @@ def test_pdf():
     }
 
     # 3. Složka pro uložení (použije aktuální složku, kde je skript)
-    output_dir = os.path.dirname(os.path.abspath(__file__))
+    output_dir = paths.output_dir()
     if not output_dir:
         output_dir = r"C:\Users\danie\OneDrive\Plocha\Model generator\python"
 

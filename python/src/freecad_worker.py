@@ -3,6 +3,7 @@ import os
 
 from core_tools import export_model
 import parts_catalog
+import paths
 import lib_techdraw
 
 
@@ -30,7 +31,7 @@ if __name__ == '__main__':
         # Export STL (+ STEP, see core_tools.export_model). Both the mesh
         # strategy and its fineness are catalog flags now instead of a
         # hardcoded list of part names.
-        working_dir = os.path.dirname(__file__)
+        working_dir = paths.output_dir()
         output_file = export_model(shape, part_type, working_dir,
                                     sharp=spec.get('sharp'),
                                     deflection=parts_catalog.mesh_settings(spec))
