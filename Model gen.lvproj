@@ -12,11 +12,11 @@
 		<Property Name="server.vi.callsEnabled" Type="Bool">true</Property>
 		<Property Name="server.vi.propertiesEnabled" Type="Bool">true</Property>
 		<Property Name="specify.custom.address" Type="Bool">false</Property>
-		<Item Name="Category type.ctl" Type="VI" URL="../Category type.ctl"/>
+		<Item Name="Catalog Query.vi" Type="VI" URL="../Catalog Query.vi"/>
 		<Item Name="Main.vi" Type="VI" URL="../Main.vi"/>
 		<Item Name="Model Generator.vi" Type="VI" URL="../Model Generator.vi"/>
-		<Item Name="Part type.ctl" Type="VI" URL="../Part type.ctl"/>
 		<Item Name="States.ctl" Type="VI" URL="../States.ctl"/>
+		<Item Name="Test.vi" Type="VI" URL="../Test.vi"/>
 		<Item Name="Dependencies" Type="Dependencies"/>
 		<Item Name="Build Specifications" Type="Build"/>
 	</Item>
