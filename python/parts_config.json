@@ -305,6 +305,207 @@
           ]
         },
         {
+          "id": "stepped_shaft",
+          "label": "Stepped Transmission Shaft",
+          "drawing": false,
+          "param_count": 17,
+          "params": [
+            {
+              "name": "step1_diameter",
+              "label": "Step 1 diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "20.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "1. Step 1 diameter [mm]"
+            },
+            {
+              "name": "step1_length",
+              "label": "Step 1 length",
+              "type": "float",
+              "unit": "mm",
+              "default": "30.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "2. Step 1 length [mm]"
+            },
+            {
+              "name": "step2_diameter",
+              "label": "Step 2 diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "25.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "3. Step 2 diameter [mm]"
+            },
+            {
+              "name": "step2_length",
+              "label": "Step 2 length",
+              "type": "float",
+              "unit": "mm",
+              "default": "45.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "4. Step 2 length [mm]"
+            },
+            {
+              "name": "step3_diameter",
+              "label": "Step 3 diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "20.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "5. Step 3 diameter [mm]"
+            },
+            {
+              "name": "step3_length",
+              "label": "Step 3 length",
+              "type": "float",
+              "unit": "mm",
+              "default": "30.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "6. Step 3 length [mm]"
+            },
+            {
+              "name": "step4_diameter",
+              "label": "Step 4 diameter (0 = unused)",
+              "type": "float",
+              "unit": "mm",
+              "default": "0.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "7. Step 4 diameter (0 = unused) [mm]"
+            },
+            {
+              "name": "step4_length",
+              "label": "Step 4 length",
+              "type": "float",
+              "unit": "mm",
+              "default": "0.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "8. Step 4 length [mm]"
+            },
+            {
+              "name": "step5_diameter",
+              "label": "Step 5 diameter (0 = unused)",
+              "type": "float",
+              "unit": "mm",
+              "default": "0.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "9. Step 5 diameter (0 = unused) [mm]"
+            },
+            {
+              "name": "step5_length",
+              "label": "Step 5 length",
+              "type": "float",
+              "unit": "mm",
+              "default": "0.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "10. Step 5 length [mm]"
+            },
+            {
+              "name": "transition_style",
+              "label": "Shoulder relief",
+              "type": "enum",
+              "unit": "",
+              "default": "fillet",
+              "options": [
+                "fillet",
+                "chamfer"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "11. Shoulder relief (fillet|chamfer)"
+            },
+            {
+              "name": "transition_size",
+              "label": "Shoulder relief size",
+              "type": "float",
+              "unit": "mm",
+              "default": "1.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "12. Shoulder relief size [mm]"
+            },
+            {
+              "name": "end_chamfer",
+              "label": "End chamfer",
+              "type": "float",
+              "unit": "mm",
+              "default": "1.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "13. End chamfer [mm]"
+            },
+            {
+              "name": "keyway_step",
+              "label": "Keyway on step (0 = none)",
+              "type": "int",
+              "unit": "",
+              "default": "2",
+              "options": [],
+              "min": 0.0,
+              "max": 5.0,
+              "guide": "14. Keyway on step (0 = none)"
+            },
+            {
+              "name": "keyway_length",
+              "label": "Keyway length",
+              "type": "float",
+              "unit": "mm",
+              "default": "30.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "15. Keyway length [mm]"
+            },
+            {
+              "name": "circlip_step",
+              "label": "Retaining ring groove on step (0 = none)",
+              "type": "int",
+              "unit": "",
+              "default": "1",
+              "options": [],
+              "min": 0.0,
+              "max": 5.0,
+              "guide": "16. Retaining ring groove on step (0 = none)"
+            },
+            {
+              "name": "centre_holes",
+              "label": "DIN 332 centre holes",
+              "type": "enum",
+              "unit": "",
+              "default": "yes",
+              "options": [
+                "yes",
+                "no"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "17. DIN 332 centre holes (yes|no)"
+            }
+          ]
+        },
+        {
           "id": "flange",
           "label": "Circular Flange",
           "drawing": false,
@@ -503,9 +704,9 @@
       "parts": [
         {
           "id": "spur_gear",
-          "label": "Spur Gear",
+          "label": "Involute Spur Gear (ISO 53)",
           "drawing": false,
-          "param_count": 4,
+          "param_count": 9,
           "params": [
             {
               "name": "module",
@@ -525,20 +726,20 @@
               "unit": "",
               "default": "24",
               "options": [],
-              "min": 3.0,
-              "max": 500.0,
+              "min": 6.0,
+              "max": 200.0,
               "guide": "2. Number of teeth"
             },
             {
-              "name": "thickness",
-              "label": "Thickness",
+              "name": "face_width",
+              "label": "Face width",
               "type": "float",
               "unit": "mm",
               "default": "10.0",
               "options": [],
               "min": 0.01,
               "max": 10000.0,
-              "guide": "3. Thickness [mm]"
+              "guide": "3. Face width [mm]"
             },
             {
               "name": "bore_diameter",
@@ -547,9 +748,246 @@
               "unit": "mm",
               "default": "10.0",
               "options": [],
-              "min": 0.0,
+              "min": 0.01,
               "max": 10000.0,
               "guide": "4. Bore diameter [mm]"
+            },
+            {
+              "name": "hub_diameter",
+              "label": "Hub diameter (0 = none)",
+              "type": "float",
+              "unit": "mm",
+              "default": "20.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "5. Hub diameter (0 = none) [mm]"
+            },
+            {
+              "name": "hub_length",
+              "label": "Hub protrusion",
+              "type": "float",
+              "unit": "mm",
+              "default": "8.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "6. Hub protrusion [mm]"
+            },
+            {
+              "name": "pressure_angle",
+              "label": "Pressure angle",
+              "type": "float",
+              "unit": "deg",
+              "default": "20.0",
+              "options": [],
+              "min": 10.0,
+              "max": 30.0,
+              "guide": "7. Pressure angle [deg]"
+            },
+            {
+              "name": "profile_shift",
+              "label": "Profile shift x (modules)",
+              "type": "float",
+              "unit": "",
+              "default": "0.0",
+              "options": [],
+              "min": -1.0,
+              "max": 1.0,
+              "guide": "8. Profile shift x (modules)"
+            },
+            {
+              "name": "lightening_holes",
+              "label": "Lightening holes (0 = none)",
+              "type": "int",
+              "unit": "",
+              "default": "0",
+              "options": [],
+              "min": 0.0,
+              "max": 24.0,
+              "guide": "9. Lightening holes (0 = none)"
+            }
+          ]
+        },
+        {
+          "id": "timing_pulley",
+          "label": "Timing Belt Pulley (HTD / GT / T)",
+          "drawing": false,
+          "param_count": 7,
+          "params": [
+            {
+              "name": "profile",
+              "label": "Belt profile",
+              "type": "enum",
+              "unit": "",
+              "default": "HTD5M",
+              "options": [
+                "GT2",
+                "HTD3M",
+                "HTD5M",
+                "HTD8M",
+                "T5",
+                "T10"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "1. Belt profile (GT2|HTD3M|HTD5M|HTD8M|T5|T10)"
+            },
+            {
+              "name": "teeth",
+              "label": "Number of teeth",
+              "type": "int",
+              "unit": "",
+              "default": "20",
+              "options": [],
+              "min": 6.0,
+              "max": 200.0,
+              "guide": "2. Number of teeth"
+            },
+            {
+              "name": "belt_width",
+              "label": "Belt width",
+              "type": "float",
+              "unit": "mm",
+              "default": "15.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "3. Belt width [mm]"
+            },
+            {
+              "name": "bore_diameter",
+              "label": "Bore diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "8.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "4. Bore diameter [mm]"
+            },
+            {
+              "name": "hub_diameter",
+              "label": "Hub diameter (0 = none)",
+              "type": "float",
+              "unit": "mm",
+              "default": "22.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "5. Hub diameter (0 = none) [mm]"
+            },
+            {
+              "name": "hub_length",
+              "label": "Hub protrusion",
+              "type": "float",
+              "unit": "mm",
+              "default": "10.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "6. Hub protrusion [mm]"
+            },
+            {
+              "name": "flange_style",
+              "label": "Flanges",
+              "type": "enum",
+              "unit": "",
+              "default": "both",
+              "options": [
+                "both",
+                "one",
+                "none"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "7. Flanges (both|one|none)"
+            }
+          ]
+        },
+        {
+          "id": "sprocket",
+          "label": "Roller Chain Sprocket (ISO 606)",
+          "drawing": false,
+          "param_count": 6,
+          "params": [
+            {
+              "name": "chain",
+              "label": "Chain size",
+              "type": "enum",
+              "unit": "",
+              "default": "08B",
+              "options": [
+                "05B",
+                "06B",
+                "08B",
+                "10B",
+                "12B",
+                "16B",
+                "20B",
+                "35",
+                "40",
+                "50",
+                "60"
+              ],
+              "min": 0.0,
+              "max": 0.0,
+              "guide": "1. Chain size (05B|06B|08B|10B|12B|16B|20B|35|40|50|60)"
+            },
+            {
+              "name": "teeth",
+              "label": "Number of teeth",
+              "type": "int",
+              "unit": "",
+              "default": "19",
+              "options": [],
+              "min": 7.0,
+              "max": 240.0,
+              "guide": "2. Number of teeth"
+            },
+            {
+              "name": "strands",
+              "label": "Strands (1 = simplex, 2 = duplex)",
+              "type": "int",
+              "unit": "",
+              "default": "1",
+              "options": [],
+              "min": 1.0,
+              "max": 2.0,
+              "guide": "3. Strands (1 = simplex, 2 = duplex)"
+            },
+            {
+              "name": "bore_diameter",
+              "label": "Bore diameter",
+              "type": "float",
+              "unit": "mm",
+              "default": "20.0",
+              "options": [],
+              "min": 0.01,
+              "max": 10000.0,
+              "guide": "4. Bore diameter [mm]"
+            },
+            {
+              "name": "hub_diameter",
+              "label": "Hub diameter (0 = none)",
+              "type": "float",
+              "unit": "mm",
+              "default": "40.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "5. Hub diameter (0 = none) [mm]"
+            },
+            {
+              "name": "hub_length",
+              "label": "Hub protrusion",
+              "type": "float",
+              "unit": "mm",
+              "default": "15.0",
+              "options": [],
+              "min": 0.0,
+              "max": 10000.0,
+              "guide": "6. Hub protrusion [mm]"
             }
           ]
         },
