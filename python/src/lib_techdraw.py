@@ -1237,8 +1237,15 @@ def _unplaceable(scheme, circles_by_view):
 def _scheme_linear(item, frame, stack):
     """One scheme-declared distance, in page units."""
     if item['axis'] == 'u':
-        x0 = frame.from_min_u(item['start'])
-        x1 = frame.from_min_u(item['end'])
+        if item.get('from_axis'):
+            # Measured out from the centreline rather than from the left
+            # edge - a diameter across a section, whose own width is not
+            # a diameter and whose half-width is not the axis.
+            x0 = frame.middle_x + item['start'] * frame.scale
+            x1 = frame.middle_x + item['end'] * frame.scale
+        else:
+            x0 = frame.from_min_u(item['start'])
+            x1 = frame.from_min_u(item['end'])
         edge = item['edge'] if item['edge'] in ('bottom', 'top') else 'bottom'
         anchor = frame.bottom if edge == 'bottom' else frame.top
         return _horizontal_dimension(x0, x1, anchor, stack.next(edge),

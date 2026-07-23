@@ -2256,11 +2256,17 @@ def test_keyed_parts_state_their_keyway():
     machinist can actually measure through the bore with a slip gauge;
     the 1.0 mm depth from the bore wall cannot be measured on a finished
     part.
+
+    The over-bore dimension carries its own PLUS-ONLY tolerance. Bare, it
+    falls back on ISO 2768, which at that size is +/-0.2 - and being
+    symmetric it permits a slot 0.2 mm shallow, where the key bottoms out
+    on the floor of the slot and the joint drives on its corners instead
+    of its flanks. DIN 6885 tolerances it one-sided for that reason.
     """
     expected = {
-        'timing_pulley': ('2 P9', '9'),
-        'spur_gear': ('3 P9', '11.4'),
-        'sprocket': ('6 P9', '22.8'),
+        'timing_pulley': ('2 P9', '9 +0.1/0'),
+        'spur_gear': ('3 P9', '11.4 +0.1/0'),
+        'sprocket': ('6 P9', '22.8 +0.1/0'),
     }
     for part_id, (width, over_bore) in expected.items():
         spec = parts_catalog.get_part(part_id)
@@ -2281,6 +2287,21 @@ def test_keyed_parts_state_their_keyway():
     # A bore too small to key says nothing rather than zeros.
     if standards.keyway_rows({'bore_diameter': 5.0}):
         raise AssertionError("an unkeyed bore produced keyway rows")
+
+    # The tolerance widens with the shaft, and never goes negative.
+    bands = [(20.0, 0.1), (38.0, 0.1), (39.0, 0.2), (130.0, 0.2), (200.0, 0.3)]
+    for diameter, expected_tolerance in bands:
+        got = standards.keyway_depth_tolerance(diameter)
+        if got != expected_tolerance:
+            raise AssertionError(
+                f"a {diameter:g} mm shaft got {got} of keyway depth "
+                f"tolerance, expected {expected_tolerance}")
+    previous = 0.0
+    for limit, tolerance in standards.KEYWAY_DEPTH_TOLERANCE:
+        if tolerance <= previous:
+            raise AssertionError(
+                "the keyway depth tolerance does not widen with the shaft")
+        previous = tolerance
 
 
 def test_bearing_stays_several_bodies():
@@ -3006,6 +3027,121 @@ def test_datum_triangle_points_at_its_surface():
         raise AssertionError(
             f"the datum box starts at {box_y} which is above the tip at "
             f"{tip_y} - it will sit over the feature")
+
+
+def test_section_diameters_are_dimensioned_across_the_axis():
+    """
+    A diameter on a section is a distance between two flanks with the
+    centreline between them, not a feature to be leadered at.
+
+    The hub used to be a leader pointing at the corner where it meets the
+    face, which says "this edge is 40" - not a measurable thing, and it
+    reads as a diameter only if you already knew it was one.
+
+    The span has to come off the AXIS rather than off half the view
+    width. A sprocket's section is cut through a tooth gap and is 76 mm
+    across on an 84 mm part, so those are not the same place, and a
+    dimension built from the view's own edges would be wrong on exactly
+    the parts that have a section worth dimensioning.
+    """
+    import lib_techdraw
+    import re
+
+    import drawing_schemes
+
+    output = os.path.join(_HERE, '_test_axialdia')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        for part_id in ('spur_gear', 'sprocket', 'timing_pulley'):
+            spec = parts_catalog.get_part(part_id)
+            args, kwargs, values = parts_catalog.resolve_args(
+                spec, [str(p['default']) for p in spec['params']])
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+            # Structural check first, so this cannot be fooled by an
+            # arrowhead landing at the right height by accident: the hub
+            # must be a diameter measured from the axis, not a leader
+            # note. A note is a 'note' kind; an across-axis diameter is a
+            # 'linear' with from_axis set and a symmetric span.
+            hub_dia = values['hub_diameter']
+            scheme = parts_catalog.load_hook(spec['dimensions'])(
+                values, spec.get('fits'))
+            hub_dims = [item for item in scheme
+                        if item['kind'] == 'linear' and item.get('from_axis')
+                        and abs((item['end'] - item['start']) - hub_dia) < 0.01]
+            if not hub_dims:
+                raise AssertionError(
+                    f"{part_id}: the hub is not a diameter across the axis - "
+                    f"it is back to being a leader at a corner")
+            item = hub_dims[0]
+            if abs(item['start'] + item['end']) > 1e-9:
+                raise AssertionError(
+                    f"{part_id}: the hub diameter runs {item['start']}..."
+                    f"{item['end']}, which is not symmetric about the axis")
+            table = spec.get('data_table')
+            dimensions = spec.get('dimensions')
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output,
+                table_rows=(parts_catalog.load_hook(table)(values)
+                            if table else None),
+                fits=spec.get('fits'), runout=spec.get('runout'),
+                section=spec.get('section', False),
+                hatch_limit=(parts_catalog.load_hook(spec['hatch_limit'])(values)
+                             if spec.get('hatch_limit') else None),
+                scheme=(parts_catalog.load_hook(dimensions)(
+                            values, spec.get('fits'))
+                        if dimensions else None))
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                svg = handle.read()
+
+            hub = values['hub_diameter']
+            scale_label = written['scale']
+            scale = {'1:1': 1.0, '1:1.5': 1 / 1.5, '1:2': 0.5,
+                     '1.5:1': 1.5, '2:1': 2.0}[scale_label]
+
+            label = '⌀' + drawing_schemes_format(hub)
+            found = [(float(x), float(y)) for x, y, t in re.findall(
+                r'<text x="([\d.-]+)" y="([\d.-]+)"[^>]*>([^<]*)</text>', svg)
+                if t.strip() == label]
+            if not found:
+                raise AssertionError(
+                    f"{part_id}: no {label!r} on the sheet - the hub lost its "
+                    f"diameter")
+            text_x, text_y = found[0]
+
+            # Its two arrowheads sit on the dimension line, 1.2 mm below
+            # the value.
+            arrows = sorted(
+                float(m.group(1)) for m in re.finditer(
+                    r'<polygon points="([\d.-]+),([\d.-]+)', svg)
+                if abs(float(m.group(2)) - (text_y + 1.2)) < 0.3)
+            if len(arrows) < 2:
+                raise AssertionError(
+                    f"{part_id}: {label} has fewer than two arrowheads, so it "
+                    f"is a leader and not a diameter across the axis")
+
+            span = arrows[-1] - arrows[0]
+            if abs(span - hub * scale) > 0.3:
+                raise AssertionError(
+                    f"{part_id}: the hub dimension spans {span:.2f} mm at "
+                    f"{scale_label}, but {hub:g} mm of hub is {hub * scale:.2f}")
+
+            # Symmetric about the value, which sits on the centreline.
+            midpoint = (arrows[0] + arrows[-1]) / 2.0
+            if abs(midpoint - text_x) > 0.3:
+                raise AssertionError(
+                    f"{part_id}: the dimension is centred at {midpoint:.2f} but "
+                    f"its value sits at {text_x:.2f} - it is not measured from "
+                    f"the axis")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
 
 
 def test_v_belt_pulley_is_cut_to_its_datum_diameter():
@@ -3992,6 +4128,7 @@ GEOMETRY_TESTS = [
     test_no_two_annotations_are_printed_on_top_of_each_other,
     test_feature_marks_sit_outside_the_feature,
     test_datum_triangle_points_at_its_surface,
+    test_section_diameters_are_dimensioned_across_the_axis,
     test_v_belt_pulley_is_cut_to_its_datum_diameter,
     test_the_front_view_is_not_mirrored,
     test_a_part_is_drawn_the_way_up_it_is_built,

@@ -1476,6 +1476,27 @@ def format_mass(volume_mm3, material='Steel'):
     return f"{kilograms:.2f} kg"
 
 
+# DIN 6885-1 tolerance on the keyway depth, as (shaft diameter up to,
+# tolerance). It is a plus-only band: the slot may be cut deeper than
+# nominal but never shallower, or the key bottoms out on the slot floor
+# and the joint carries on its corners instead of its flanks.
+#
+# Applied to the OVER-BORE dimension (d + t2) rather than to t2, because
+# that is the dimension the drawing states and the one a slip gauge can
+# reach through the bore.
+KEYWAY_DEPTH_TOLERANCE = ((38.0, 0.1), (130.0, 0.2), (500.0, 0.3))
+
+
+def keyway_depth_tolerance(shaft_diameter):
+    """The plus tolerance on a keyway's depth for this shaft size."""
+    for limit, tolerance in KEYWAY_DEPTH_TOLERANCE:
+        if shaft_diameter <= limit:
+            return tolerance
+    raise ValueError(
+        f"DIN 6885-1 stops at {KEYWAY_DEPTH_TOLERANCE[-1][0]:g} mm; "
+        f"{shaft_diameter:g} is past it")
+
+
 def keyway_rows(values):
     """
     The two dimensions a keyway is actually made from, as table rows.
@@ -1496,9 +1517,16 @@ def keyway_rows(values):
         return []
 
     fit = 'P9' if width <= 6.0 else 'Js9'
+
+    # The over-bore dimension carries its own tolerance. Left bare it
+    # falls back on ISO 2768, which for a 22.8 mm dimension is +/-0.2 -
+    # symmetric, so it permits a slot 0.2 SHALLOW, and a key that
+    # bottoms out on the slot floor carries the joint on its corners.
+    # DIN 6885 tolerances it plus-only for exactly that reason.
+    tolerance = keyway_depth_tolerance(bore)
     return [
         ('Keyway width', f"{width:g} {fit}"),
-        ('Keyway over bore', f"{bore + depth:g}"),
+        ('Keyway over bore', f"{bore + depth:g} +{tolerance:g}/0"),
         ('Keyway std', 'DIN 6885-1'),
     ]
 

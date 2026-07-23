@@ -125,6 +125,34 @@ def diameter(view, value, text=None, fit=None, ref=False, angle=None,
             'datum': datum, 'roughness': roughness}
 
 
+def axial_diameter(view, value, text=None, fit=None, ref=False, edge='bottom'):
+    """
+    A diameter dimensioned ACROSS the axis, the way a section states one.
+
+    On a section a diameter is a distance between two flanks with the
+    centreline between them, not a feature to be leadered at. Pointing a
+    leader at the corner where a hub meets a face says "this edge is 40",
+    which is not what is meant and is not a thing that can be measured -
+    the reader has to already know it is a diameter to read it as one.
+
+    Spans -value/2 to +value/2 about the view's centreline, so it does
+    not care where the section's own edges fall. That matters: a section
+    cut through a tooth gap is narrower than the part, so half the view
+    width is not the axis.
+    """
+    if text is None:
+        text = DIAMETER + format_value(value)
+        if fit:
+            text += ' ' + fit
+    if ref:
+        text = f"({text})"
+    if edge not in ('bottom', 'top'):
+        raise ValueError("a diameter across the axis reads above or below it")
+    return {'kind': 'linear', 'view': view, 'axis': 'u',
+            'start': -float(value) / 2.0, 'end': float(value) / 2.0,
+            'text': text, 'edge': edge, 'from_axis': True}
+
+
 def radius(view, value, text=None, angle=None):
     """A radius. One arrow, and an R rather than a diameter symbol."""
     if text is None:
@@ -485,12 +513,13 @@ def _rotational_body(outside, stations, total, hub_diameter,
     # sprocket has its hub diameter among the visible circles. On the
     # section it is a plain silhouette, which is where a gear drawing
     # states it anyway.
+    #
+    # ACROSS the axis, not leadered at the corner where the hub meets the
+    # face. A leader there says "this edge is 40", which is not a
+    # measurable thing and reads as a diameter only if you already knew
+    # it was one.
     if hub_diameter > 0 and len(stations) > 1:
-        hub_start, hub_end = stations[-1]
-        scheme.append(radial_note(
-            'FrontView', hub_diameter / 2.0, (hub_start + hub_end) / 2.0,
-            DIAMETER + format_value(hub_diameter),
-            towards=(1.0, -1.0)))
+        scheme.append(axial_diameter('FrontView', hub_diameter))
 
     # No keyway callout here. standards.keyway_rows already puts one in
     # the cutting-data table of every one of these parts that has a
