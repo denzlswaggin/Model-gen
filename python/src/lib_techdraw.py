@@ -1276,8 +1276,27 @@ def _scheme_linear(item, frame, stack):
             x1 = frame.from_min_u(item['end'])
         edge = item['edge'] if item['edge'] in ('bottom', 'top') else 'bottom'
         anchor = frame.bottom if edge == 'bottom' else frame.top
-        return _horizontal_dimension(x0, x1, anchor, stack.next(edge),
-                                     item['text'])
+        y_dim = stack.next(edge)
+        parts = [_horizontal_dimension(x0, x1, anchor, y_dim, item['text'])]
+
+        # A bore dimensioned across the axis carries its datum and finish
+        # here. The datum triangle sits on the dimension line at the left
+        # wall, which is where ISO 5459 puts it when the datum feature is
+        # the one being dimensioned - in place of the arrowhead.
+        if item.get('datum'):
+            below = (edge == 'bottom')
+            parts.append(_datum_label(x0, y_dim, item['datum'], size=0.9,
+                                      downward=below))
+        if item.get('roughness'):
+            # Inside the bore channel, which is the one part of a hatched
+            # section that is empty. Above the section overflowed the
+            # top of the sheet on a pulley whose bore opens near it; the
+            # channel is always within the part and always clear.
+            half = item.get('diameter_value', 0.0) / 2.0 * frame.scale
+            parts.append(_surface_finish(
+                frame.middle_x - half, frame.middle_y,
+                item['roughness'], text_size=1.9))
+        return ''.join(parts)
     y0 = frame.from_min_v(item['start'])
     y1 = frame.from_min_v(item['end'])
     edge = item['edge'] if item['edge'] in ('left', 'right') else 'left'

@@ -125,7 +125,8 @@ def diameter(view, value, text=None, fit=None, ref=False, angle=None,
             'datum': datum, 'roughness': roughness}
 
 
-def axial_diameter(view, value, text=None, fit=None, ref=False, edge='bottom'):
+def axial_diameter(view, value, text=None, fit=None, ref=False, edge='bottom',
+                   datum=None, roughness=None):
     """
     A diameter dimensioned ACROSS the axis, the way a section states one.
 
@@ -139,6 +140,12 @@ def axial_diameter(view, value, text=None, fit=None, ref=False, edge='bottom'):
     not care where the section's own edges fall. That matters: a section
     cut through a tooth gap is narrower than the part, so half the view
     width is not the axis.
+
+    'datum' and 'roughness' let a functional bore carry its class, its
+    datum triangle and its finish here rather than on the axial view.
+    That is the point of moving it: on a gear the bore's diameter leader
+    ran outward across the teeth, unreadable; on the section the bore is
+    a clean pair of walls and the marks have room.
     """
     if text is None:
         text = DIAMETER + format_value(value)
@@ -150,7 +157,9 @@ def axial_diameter(view, value, text=None, fit=None, ref=False, edge='bottom'):
         raise ValueError("a diameter across the axis reads above or below it")
     return {'kind': 'linear', 'view': view, 'axis': 'u',
             'start': -float(value) / 2.0, 'end': float(value) / 2.0,
-            'text': text, 'edge': edge, 'from_axis': True}
+            'text': text, 'edge': edge, 'from_axis': True,
+            'datum': datum, 'roughness': roughness,
+            'diameter_value': float(value)}
 
 
 def radius(view, value, text=None, angle=None):
@@ -517,8 +526,15 @@ def _rotational_body(outside, stations, total, hub_diameter,
         scheme.append(linear('FrontView', 'v', 0.0, total, edge='right'))
 
     scheme.append(diameter('TopView', outside, text=outside_text))
-    scheme.append(diameter('TopView', bore, fit=bore_fit, datum='A',
-                           roughness=roughness))
+
+    # The bore goes on the SECTION, across the axis - NOT a leader on the
+    # axial view. On a gear or sprocket that leader ran from the bore
+    # outward at 45 degrees straight across the tooth profile, where it
+    # was lost in the teeth and crossed the pitch and root circles. On
+    # the section the bore is a clean pair of walls with the centreline
+    # between them, its fit, datum and finish all with room to sit.
+    scheme.append(axial_diameter('FrontView', bore, fit=bore_fit, datum='A',
+                                 roughness=roughness))
 
     # The hub goes on the SECTION, not on the axial view. The axial view
     # looks at the face the hub is not on, so the hub circle is a hidden

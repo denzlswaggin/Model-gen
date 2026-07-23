@@ -3029,6 +3029,55 @@ def test_datum_triangle_points_at_its_surface():
             f"{tip_y} - it will sit over the feature")
 
 
+def test_bore_is_dimensioned_on_the_section_not_across_the_teeth():
+    """
+    A geared part dimensions its bore on the section, across the axis -
+    not as a leader on the axial view.
+
+    The leader ran from the bore outward at 45 degrees straight through
+    the tooth profile, crossing the pitch and root circles, where the
+    reader lost it in the teeth. On the section the bore is a clean pair
+    of walls. This checks the scheme puts it there, with its fit and its
+    datum, and that nothing is leadered off the bore on the top view.
+    """
+    import drawing_schemes as ds
+    import parts_catalog
+
+    for part_id in ('spur_gear', 'helical_gear', 'sprocket', 'timing_pulley',
+                    'v_belt_pulley'):
+        spec = parts_catalog.get_part(part_id)
+        _a, _k, values = parts_catalog.resolve_args(
+            spec, [str(p['default']) for p in spec['params']])
+        scheme = parts_catalog.load_hook(spec['dimensions'])(
+            values, spec.get('fits'))
+
+        bore = values.get('bore_diameter') or values.get('d_bore')
+        # The bore must be an across-axis diameter on the FrontView
+        # (the section), carrying the datum.
+        bore_dims = [item for item in scheme
+                     if item['kind'] == 'linear' and item.get('from_axis')
+                     and item['view'] == 'FrontView'
+                     and abs(item.get('diameter_value', 0) - bore) < 0.01]
+        if not bore_dims:
+            raise AssertionError(
+                f"{part_id}: the bore is not dimensioned across the axis on "
+                f"the section")
+        if not any(item.get('datum') for item in bore_dims):
+            raise AssertionError(
+                f"{part_id}: the bore on the section carries no datum")
+
+        # And nothing may dimension the bore as a circle on the top view,
+        # which is where the crossing leader came from.
+        top_bore = [item for item in scheme
+                    if item['kind'] == 'diameter'
+                    and item['view'] == 'TopView'
+                    and abs(item['value'] - bore) < 0.01]
+        if top_bore:
+            raise AssertionError(
+                f"{part_id}: the bore is back on the top view as a leader "
+                f"that will cross the teeth")
+
+
 def test_section_diameters_are_dimensioned_across_the_axis():
     """
     A diameter on a section is a distance between two flanks with the
@@ -4267,6 +4316,7 @@ GEOMETRY_TESTS = [
     test_no_two_annotations_are_printed_on_top_of_each_other,
     test_feature_marks_sit_outside_the_feature,
     test_datum_triangle_points_at_its_surface,
+    test_bore_is_dimensioned_on_the_section_not_across_the_teeth,
     test_section_diameters_are_dimensioned_across_the_axis,
     test_v_belt_pulley_is_cut_to_its_datum_diameter,
     test_flange_bolt_circle_has_a_centreline,
