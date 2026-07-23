@@ -66,7 +66,23 @@ MIN_ROW = 26.0
 # dimensions. An absolute margin, not a percentage: a dimension line and
 # its text need about the same 11 mm whether the cell is 30 mm tall or
 # 110, so scaling the allowance with the cell just wastes the big ones.
+#
+# This is the margin for ONE dimension line. A part carrying a chain of
+# them needs more, which is what _margin_for works out - see the note
+# there about why the reservation has to be made before anything is
+# drawn.
 DIM_MARGIN = 11.0
+
+# The first dimension line sits this far off the geometry, and each
+# further one on the same edge steps out by this much again. 5.5 mm is
+# about twice the 3 mm text, which is what ISO 129 asks for.
+DIM_FIRST = 5.5
+DIM_STEP = 5.5
+
+# Below this span there is no room between the extension lines for two
+# arrowheads and a number, so the arrows go outside pointing in. Two
+# 2 mm arrowheads plus a little air.
+DIM_MIN_INSIDE = 6.0
 
 # Fallback only; the real cells come from _layout_cells per part.
 VIEW_CELLS = {
@@ -339,6 +355,108 @@ def _dim_text(x, y, text, anchor='middle', rotate=None):
             f'text-anchor="{anchor}"{transform}>{_escape(text)}</text>')
 
 
+class _ViewFrame:
+    """
+    Where a view's model coordinates land on the page.
+
+    Every dimension needs this mapping, and until now each one rebuilt it
+    inline from (measurement, cell, scale). That was survivable while the
+    only dimensions were the overall extents, which need nothing but the
+    four edges. It stops being survivable the moment a dimension has to
+    point at a FEATURE - the shoulder 47 mm along a shaft, the bolt
+    circle - because that means going from a model coordinate to a page
+    coordinate, and there was no one place that knew how.
+
+    Y is flipped: TechDraw projects with Y running up, SVG runs it down.
+    """
+
+    def __init__(self, measurement, cell, scale, margin=None):
+        width, height, centre_x, centre_y = measurement
+        self.scale = scale
+        self.model_centre_x = centre_x
+        self.model_centre_y = centre_y
+        self.middle_x, self.middle_y = _area_centre(cell, margin)
+        self.half_w = width * scale / 2.0
+        self.half_h = height * scale / 2.0
+        self.left = self.middle_x - self.half_w
+        self.right = self.middle_x + self.half_w
+        self.top = self.middle_y - self.half_h
+        self.bottom = self.middle_y + self.half_h
+
+    def x(self, model_x):
+        return self.middle_x + (model_x - self.model_centre_x) * self.scale
+
+    def y(self, model_y):
+        return self.middle_y - (model_y - self.model_centre_y) * self.scale
+
+    def point(self, model_x, model_y):
+        return self.x(model_x), self.y(model_y)
+
+    def length(self, model_length):
+        return model_length * self.scale
+
+
+class _DimensionStack:
+    """
+    Hands out dimension-line positions on the four edges of a view.
+
+    A part with one dimension per edge can hardcode "5.5 mm below the
+    geometry". A part with a chain of them cannot: the second has to
+    clear the first, the third has to clear the second, and whoever adds
+    the fourth should not have to know what the other three did. So the
+    edge is asked for its next free line instead.
+
+    'reach' reports how far the lines now extend past the geometry, which
+    is what tells the layout how much margin the view actually needed.
+    """
+
+    EDGES = ('bottom', 'left', 'top', 'right')
+
+    def __init__(self, frame):
+        self.frame = frame
+        self._used = {edge: 0 for edge in self.EDGES}
+
+    def next(self, edge):
+        level = self._used[edge]
+        self._used[edge] = level + 1
+        offset = DIM_FIRST + level * DIM_STEP
+        if edge == 'bottom':
+            return self.frame.bottom + offset
+        if edge == 'top':
+            return self.frame.top - offset
+        if edge == 'left':
+            return self.frame.left - offset
+        if edge == 'right':
+            return self.frame.right + offset
+        raise ValueError(f"unknown edge {edge!r}")
+
+    def depth(self, edge):
+        return self._used[edge]
+
+    def reach(self, edge):
+        used = self._used[edge]
+        if not used:
+            return 0.0
+        return DIM_FIRST + (used - 1) * DIM_STEP + DIM_TEXT_SIZE
+
+
+def _margin_for(depth):
+    """
+    Room to reserve along a cell edge carrying 'depth' dimension lines.
+
+    The reservation has to happen BEFORE anything is drawn, because it
+    comes out of the drawing area, which sets the scale, which decides
+    where the geometry lands. So it is computed from the number of
+    dimensions the part intends to place rather than measured afterwards.
+
+    depth=1 gives back exactly DIM_MARGIN, so a part that has not
+    declared a scheme lays out precisely as it always did.
+    """
+    if depth <= 0:
+        return 0.0
+    return DIM_FIRST + (depth - 1) * DIM_STEP + DIM_TEXT_SIZE + 2.5
+
+
 def _horizontal_dimension(x0, x1, y_geometry, y_dim, text):
     """
     Horizontal dimension below a view: two extension lines, a dimension
@@ -350,17 +468,39 @@ def _horizontal_dimension(x0, x1, y_geometry, y_dim, text):
     """
     if abs(x1 - x0) < 1e-6:
         return ''
+    if x1 < x0:
+        x0, x1 = x1, x0
     reach = y_dim + (2.0 if y_dim > y_geometry else -2.0)
     parts = [
         f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
         f'<path d="M {x0:.3f},{y_geometry:.3f} L {x0:.3f},{reach:.3f}" />',
         f'<path d="M {x1:.3f},{y_geometry:.3f} L {x1:.3f},{reach:.3f}" />',
-        f'<path d="M {x0:.3f},{y_dim:.3f} L {x1:.3f},{y_dim:.3f}" />',
-        '</g>',
+    ]
+
+    # A narrow feature has no room between its extension lines for two
+    # arrowheads and a number, so both go outside pointing in and the
+    # value sits off to the right - ISO 129-1. Drawn inside regardless,
+    # the arrows meet nose to nose and the text spills over the
+    # neighbouring dimensions.
+    if x1 - x0 < DIM_MIN_INSIDE:
+        tail = 4.0
+        parts.append(f'<path d="M {x0 - tail:.3f},{y_dim:.3f} '
+                     f'L {x1 + tail:.3f},{y_dim:.3f}" />')
+        parts.append('</g>')
+        parts.extend([
+            _arrowhead(x0, y_dim, x1 - x0, 0),
+            _arrowhead(x1, y_dim, x0 - x1, 0),
+            _dim_text(x1 + tail + 0.8, y_dim - 1.2, text, anchor='start'),
+        ])
+        return ''.join(parts)
+
+    parts.append(f'<path d="M {x0:.3f},{y_dim:.3f} L {x1:.3f},{y_dim:.3f}" />')
+    parts.append('</g>')
+    parts.extend([
         _arrowhead(x0, y_dim, x0 - x1, 0),
         _arrowhead(x1, y_dim, x1 - x0, 0),
         _dim_text((x0 + x1) / 2.0, y_dim - 1.2, text),
-    ]
+    ])
     return ''.join(parts)
 
 
@@ -368,17 +508,36 @@ def _vertical_dimension(y0, y1, x_geometry, x_dim, text):
     """Vertical dimension beside a view. Text reads bottom-up, per ISO 129."""
     if abs(y1 - y0) < 1e-6:
         return ''
+    if y1 < y0:
+        y0, y1 = y1, y0
     reach = x_dim + (2.0 if x_dim > x_geometry else -2.0)
     parts = [
         f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
         f'<path d="M {x_geometry:.3f},{y0:.3f} L {reach:.3f},{y0:.3f}" />',
         f'<path d="M {x_geometry:.3f},{y1:.3f} L {reach:.3f},{y1:.3f}" />',
-        f'<path d="M {x_dim:.3f},{y0:.3f} L {x_dim:.3f},{y1:.3f}" />',
-        '</g>',
+    ]
+
+    # Same narrow-span rule as the horizontal case, turned on its side.
+    if y1 - y0 < DIM_MIN_INSIDE:
+        tail = 4.0
+        parts.append(f'<path d="M {x_dim:.3f},{y0 - tail:.3f} '
+                     f'L {x_dim:.3f},{y1 + tail:.3f}" />')
+        parts.append('</g>')
+        parts.extend([
+            _arrowhead(x_dim, y0, 0, y1 - y0),
+            _arrowhead(x_dim, y1, 0, y0 - y1),
+            _dim_text(x_dim - 1.2, y0 - tail - 0.8, text, anchor='start',
+                      rotate=-90),
+        ])
+        return ''.join(parts)
+
+    parts.append(f'<path d="M {x_dim:.3f},{y0:.3f} L {x_dim:.3f},{y1:.3f}" />')
+    parts.append('</g>')
+    parts.extend([
         _arrowhead(x_dim, y0, 0, y0 - y1),
         _arrowhead(x_dim, y1, 0, y1 - y0),
         _dim_text(x_dim - 1.2, (y0 + y1) / 2.0, text, rotate=-90),
-    ]
+    ])
     return ''.join(parts)
 
 
@@ -400,6 +559,56 @@ def _diameter_dimension(cx, cy, radius, text, angle_deg=45.0, reach=9.0):
         _arrowhead(on_x, on_y, ux, uy),
         _dim_text(end_x + shelf * 0.5, end_y - 1.2, text,
                   anchor='middle'),
+    ])
+
+
+def _radius_dimension(cx, cy, radius, text, angle_deg=45.0, reach=7.0):
+    """
+    Radius dimension: one arrow, on the arc, pointing OUT from the centre.
+
+    The single arrow is the whole point - it is what distinguishes a
+    radius from a diameter at a glance, and why R and ⌀ are not
+    interchangeable even when the number would be the same.
+    """
+    angle = math.radians(angle_deg)
+    ux, uy = math.cos(angle), math.sin(angle)
+    on_x, on_y = cx + radius * ux, cy + radius * uy
+    end_x, end_y = cx + (radius + reach) * ux, cy + (radius + reach) * uy
+    shelf = 4.5 if ux >= 0 else -4.5
+    return ''.join([
+        f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
+        f'<path d="M {cx:.3f},{cy:.3f} L {end_x:.3f},{end_y:.3f} '
+        f'L {end_x + shelf:.3f},{end_y:.3f}" />',
+        '</g>',
+        _arrowhead(on_x, on_y, ux, uy),
+        _dim_text(end_x + shelf * 0.5, end_y - 1.2, text, anchor='middle'),
+    ])
+
+
+def _leader_note(x, y, text, dx=1.0, dy=-1.0, reach=8.0, anchor=None):
+    """
+    Arrow on a feature, elbow, horizontal shelf, text above the shelf.
+
+    This is what every callout that is not a plain distance rides on -
+    hole patterns, thread designations, chamfers. They differ only in the
+    string, so they are formatted elsewhere and drawn here.
+    """
+    length = math.hypot(dx, dy)
+    if length < 1e-9:
+        return ''
+    ux, uy = dx / length, dy / length
+    end_x, end_y = x + reach * ux, y + reach * uy
+    shelf = 4.5 if ux >= 0 else -4.5
+    if anchor is None:
+        anchor = 'start' if ux >= 0 else 'end'
+    text_x = end_x + (1.0 if ux >= 0 else -1.0)
+    return ''.join([
+        f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
+        f'<path d="M {x:.3f},{y:.3f} L {end_x:.3f},{end_y:.3f} '
+        f'L {end_x + shelf:.3f},{end_y:.3f}" />',
+        '</g>',
+        _arrowhead(x, y, -ux, -uy),
+        _dim_text(text_x, end_y - 1.2, text, anchor=anchor),
     ])
 
 
@@ -895,7 +1104,7 @@ def _fit_for(value, index, tolerance=0.05):
 def _view_dimensions(name, measurement, circles, cell, scale, is_round,
                      values=(), fit_index=None, runout=None,
                      sectioned=False, front_width=None,
-                     projected_width=None):
+                     projected_width=None, margin=None):
     """
     Dimensions for one view, in page coordinates.
 
@@ -912,12 +1121,13 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     if width <= 1e-6 or height <= 1e-6:
         return ''
 
-    middle_x, middle_y = _area_centre(cell)
+    frame = _ViewFrame(measurement, cell, scale, margin)
+    stack = _DimensionStack(frame)
 
-    half_w = width * scale / 2.0
-    half_h = height * scale / 2.0
-    left, right = middle_x - half_w, middle_x + half_w
-    top, bottom = middle_y - half_h, middle_y + half_h
+    middle_x, middle_y = frame.middle_x, frame.middle_y
+    half_w, half_h = frame.half_w, frame.half_h
+    left, right = frame.left, frame.right
+    top, bottom = frame.top, frame.bottom
 
     pieces = []
 
@@ -957,8 +1167,8 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
             width_text = DIAMETER + width_text
         if overall_fit:
             width_text += ' ' + overall_fit
-        pieces.append(_horizontal_dimension(left, right, bottom, bottom + 5.5,
-                                            width_text))
+        pieces.append(_horizontal_dimension(left, right, bottom,
+                                            stack.next('bottom'), width_text))
 
     # Overall height, to the left. Skipped on an axial view of a round
     # part, where it repeats the diameter already given.
@@ -969,7 +1179,8 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     # let a duplicate diameter through.
     same_both_ways = abs(width - height) < 0.005 * max(width, height, 1e-9)
     if not (is_round and same_both_ways):
-        pieces.append(_vertical_dimension(top, bottom, left, left - 5.5,
+        pieces.append(_vertical_dimension(top, bottom, left,
+                                          stack.next('left'),
                                           _format_dimension(height)))
 
     # Circular runout of the working surfaces about the bore axis. A gear
@@ -979,8 +1190,12 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     # from has to show the plane. Without both, a reader cannot tell
     # which way round the section is looking.
     if sectioned and name == 'FrontView':
-        pieces.append(_dim_text(middle_x, bottom + 11.5, 'ŘEZ A-A / SECTION A-A',
-                                anchor='middle'))
+        # Clear of whatever the bottom edge is already carrying. The
+        # floor reproduces the fixed 11.5 this used to sit at, back when
+        # the bottom edge could only ever hold one dimension.
+        pieces.append(_dim_text(middle_x,
+                                bottom + max(stack.reach('bottom') + 3.0, 11.5),
+                                'ŘEZ A-A / SECTION A-A', anchor='middle'))
     if sectioned and name == 'TopView':
         span = max(half_w, half_h) * 1.15
         pieces.append(
@@ -1000,7 +1215,8 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
 
     if runout and name == 'TopView':
         pieces.append(_control_frame(
-            middle_x + half_w * 0.30, bottom + 8.5,
+            middle_x + half_w * 0.30,
+            bottom + max(stack.reach('bottom'), 8.5),
             '↗', str(runout), 'A', size=0.85))
 
     # Diameters: the largest bore or boss, and the smallest, which is
@@ -1049,8 +1265,7 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
                 picks.append(item)
 
         for index, ((mx, my), radius) in enumerate(picks):
-            page_x = middle_x + (mx - centre_x) * scale
-            page_y = middle_y - (my - centre_y) * scale
+            page_x, page_y = frame.point(mx, my)
             diameter = radius * 2.0
             text = DIAMETER + _format_dimension(diameter)
             fit_class = _fit_for(diameter, fit_index)
@@ -1198,21 +1413,28 @@ def _measure(view):
             (box.XMin + box.XMax) / 2.0, (box.YMin + box.YMax) / 2.0)
 
 
-def _drawing_area(cell):
+def _drawing_area(cell, margin=None):
     """
     The part of a cell the geometry may occupy, after reserving room
     along the left and bottom edges for that view's dimensions.
+
+    'margin' lets a part that carries a chain of dimensions reserve more
+    than the single-line default. It must be the same value everywhere
+    for a given view - _drawing_area, _area_centre and _fit_scale all
+    have to agree, or the geometry is centred on one rectangle and
+    scaled to fit a different one.
     """
     x, y, width, height = cell
-    return (x + DIM_MARGIN, y, width - DIM_MARGIN, height - DIM_MARGIN)
+    margin = DIM_MARGIN if margin is None else margin
+    return (x + margin, y, width - margin, height - margin)
 
 
-def _area_centre(cell):
-    x, y, width, height = _drawing_area(cell)
+def _area_centre(cell, margin=None):
+    x, y, width, height = _drawing_area(cell, margin)
     return x + width / 2.0, y + height / 2.0
 
 
-def _layout_cells(measurements, with_table=False):
+def _layout_cells(measurements, with_table=False, margins=None, dense=False):
     """
     Split the left column between the front and top views in proportion
     to how tall each one actually is.
@@ -1223,23 +1445,40 @@ def _layout_cells(measurements, with_table=False):
     directly above it. A shaft is the same story the other way up.
     Sharing the height in proportion lets both views reach the same
     scale, and that scale is far larger.
+
+    'dense' gives the orthographic views the isometric's column as well
+    and drops the isometric. A heavily dimensioned part needs the room
+    far more than it needs a picture, and the pictorial view is the one
+    thing on the sheet nobody measures off.
     """
     column_x, column_y, column_w, column_h = LEFT_COLUMN
+    if dense:
+        # Out to the right-hand edge of the isometric column, or up to
+        # the cutting-data table if the part has one.
+        right_edge = ISO_COLUMN[0] + ISO_COLUMN[2]
+        if with_table:
+            right_edge = min(right_edge, TABLE_BOX[0] - ROW_GAP)
+        column_w = right_edge - column_x
+
     front_h = max(measurements.get('FrontView', (0, 0, 0, 0))[1], 1e-9)
     top_h = max(measurements.get('TopView', (0, 0, 0, 0))[1], 1e-9)
 
     available = column_h - ROW_GAP
 
+    margins = margins or {}
+    front_margin = margins.get('FrontView', DIM_MARGIN)
+    top_margin = margins.get('TopView', DIM_MARGIN)
+
     # Split so both views end up at the SAME usable height per unit of
-    # geometry. Each row loses a fixed DIM_MARGIN to its dimensions, so
+    # geometry. Each row loses its own margin to its dimensions, so
     # dividing the raw height in proportion does not do it - the margin
     # is a far bigger bite out of the short row. Solving
-    #   (front - M) / h_front == (top - M) / h_top,  front + top == A
+    #   (front - Mf) / h_front == (top - Mt) / h_top,  front + top == A
     # gives the split below, and both views then reach the same scale.
-    usable_total = available - 2 * DIM_MARGIN
+    usable_total = available - front_margin - top_margin
     if usable_total > 0:
         per_unit = usable_total / (front_h + top_h)
-        share = DIM_MARGIN + per_unit * front_h
+        share = front_margin + per_unit * front_h
     else:
         share = available / 2.0
 
@@ -1247,19 +1486,20 @@ def _layout_cells(measurements, with_table=False):
     # put its own dimensions.
     share = max(MIN_ROW, min(available - MIN_ROW, share))
 
-    iso = ISO_COLUMN
-    if with_table:
-        iso = (ISO_COLUMN[0], 90.0, ISO_COLUMN[2], 62.0)
-
-    return {
+    cells = {
         'FrontView': (column_x, column_y, column_w, share),
         'TopView': (column_x, column_y + share + ROW_GAP,
                     column_w, available - share),
-        'IsoView': iso,
     }
+    if not dense:
+        iso = ISO_COLUMN
+        if with_table:
+            iso = (ISO_COLUMN[0], 90.0, ISO_COLUMN[2], 62.0)
+        cells['IsoView'] = iso
+    return cells
 
 
-def _fit_scale(measurements, cells=None):
+def _fit_scale(measurements, cells=None, margins=None):
     """
     Largest preferred scale at which every view still fits its cell.
 
@@ -1268,6 +1508,7 @@ def _fit_scale(measurements, cells=None):
     multi-view drawing.
     """
     cells = cells or VIEW_CELLS
+    margins = margins or {}
     limit = None
     for name, (width, height, _, _) in measurements.items():
         # The isometric is pictorial and carries no dimensions, so it is
@@ -1275,9 +1516,10 @@ def _fit_scale(measurements, cells=None):
         # views somebody actually measures off. On a part with a cutting
         # data table the iso cell is small, and it was holding the gear
         # to 1:1 when its orthographic views had room for 1.5:1.
-        if name == 'IsoView':
+        if name == 'IsoView' or name not in cells:
             continue
-        _, _, usable_w, usable_h = _drawing_area(cells[name])
+        _, _, usable_w, usable_h = _drawing_area(cells[name],
+                                                 margins.get(name))
         if width > 1e-9:
             limit = min(limit if limit is not None else 1e9, usable_w / width)
         if height > 1e-9:
@@ -1295,7 +1537,7 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
                cells=None, table_rows=None, title=None, material='Steel',
                is_round=False, values=(), scales=None, fields=None,
                fit_index=None, runout=None, sectioned=False,
-               front_width=None, projected_width=None):
+               front_width=None, projected_width=None, margins=None):
     """
     Drop the projected views and the annotation into the template.
 
@@ -1305,6 +1547,7 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
     every view comes out mirrored.
     """
     cells = cells or VIEW_CELLS
+    margins = margins or {}
     body = []
     for entry in placed:
         name, fragment, measurement = entry[0], entry[1], entry[2]
@@ -1312,7 +1555,7 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
         _, _, centre_x, centre_y = measurement
 
         view_scale = scales.get(name, scale) if scales else scale
-        middle_x, middle_y = _area_centre(cells[name])
+        middle_x, middle_y = _area_centre(cells[name], margins.get(name))
         offset_x = middle_x - centre_x * view_scale
         offset_y = middle_y + centre_y * view_scale
         body.append(
@@ -1324,7 +1567,8 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
         # and arrowheads keep their size whatever the drawing scale is.
         dims = _view_dimensions(name, measurement, circles, cells[name],
                                 scale, is_round, values, fit_index, runout,
-                                sectioned, front_width, projected_width)
+                                sectioned, front_width, projected_width,
+                                margin=margins.get(name))
         if dims:
             body.append(f'<g>{dims}</g>')
 
@@ -1382,7 +1626,8 @@ def create_drawing(shape, part_type, params, output_dir,
                    close_document=True, table_rows=None, title=None,
                    drawn_by=None, approved_by='', company=None,
                    revision='A', issue_date=None, fits=None, runout=None,
-                   section=False, hatch_limit=None):
+                   section=False, hatch_limit=None, dim_depth=None,
+                   dense=None):
     """
     Build a drawing of 'shape' and write it out as SVG and DXF.
 
@@ -1412,13 +1657,29 @@ def create_drawing(shape, part_type, params, output_dir,
         page = doc.addObject('TechDraw::DrawPage', 'Page')
         page.Template = template_obj
 
+        # How many dimension lines each view intends to stack on its
+        # margin edges. Declared up front rather than counted afterwards
+        # because the reservation comes out of the drawing area, which
+        # sets the scale, which decides where the geometry lands - by the
+        # time the dimensions exist it is far too late to ask for room.
+        dim_depth = dim_depth or {}
+        margins = {name: _margin_for(dim_depth.get(name, 1))
+                   for name in ('FrontView', 'TopView')}
+
+        # A part whose dimensions need more than about two stacked lines
+        # has outgrown half the sheet, so it takes the isometric's column
+        # and loses the isometric.
+        if dense is None:
+            dense = any(depth >= 3 for depth in dim_depth.values())
+
         # IMPORTANT: addView first, coordinates only afterwards. TechDraw
         # silently discards X and Y set before the view is on the page.
         directions = [
             ('FrontView', FreeCAD.Vector(0, -1, 0)),
             ('TopView', FreeCAD.Vector(0, 0, -1)),
-            ('IsoView', FreeCAD.Vector(1, -1, 1)),
         ]
+        if not dense:
+            directions.append(('IsoView', FreeCAD.Vector(1, -1, 1)))
 
         views = {}
         for name, direction in directions:
@@ -1459,18 +1720,21 @@ def create_drawing(shape, part_type, params, output_dir,
         if section_faces:
             measurements['FrontView'] = _section_measure(section_faces)
 
-        cells = _layout_cells(measurements, with_table=bool(table_rows))
-        scale, scale_label = _fit_scale(measurements, cells)
+        cells = _layout_cells(measurements, with_table=bool(table_rows),
+                              margins=margins, dense=dense)
+        scale, scale_label = _fit_scale(measurements, cells, margins)
 
         # Isometric fits its own cell, but never larger than the views it
         # illustrates - a pictorial drawn bigger than the dimensioned
         # views reads as the more important of the two.
-        iso_w, iso_h, _, _ = measurements['IsoView']
-        _, _, iso_room_w, iso_room_h = _drawing_area(cells['IsoView'])
-        iso_scale = scale
-        if iso_w > 1e-9 and iso_h > 1e-9:
-            iso_scale = min(scale, iso_room_w / iso_w, iso_room_h / iso_h)
-        scales = {'IsoView': iso_scale}
+        scales = {}
+        if 'IsoView' in cells and 'IsoView' in measurements:
+            iso_w, iso_h, _, _ = measurements['IsoView']
+            _, _, iso_room_w, iso_room_h = _drawing_area(cells['IsoView'])
+            iso_scale = scale
+            if iso_w > 1e-9 and iso_h > 1e-9:
+                iso_scale = min(scale, iso_room_w / iso_w, iso_room_h / iso_h)
+            scales['IsoView'] = iso_scale
 
         # Set X/Y/Scale too. They do nothing for these exports, but they
         # are what makes the page look right if the .FCStd is ever opened
@@ -1587,7 +1851,8 @@ def create_drawing(shape, part_type, params, output_dir,
                 fields=fields, fit_index=_fit_index(params, fits),
                 runout=runout, sectioned=bool(section_faces),
                 front_width=measurements['FrontView'][0],
-                projected_width=projected['FrontView'][0]))
+                projected_width=projected['FrontView'][0],
+                margins=margins))
 
         return {'svg': svg_path, 'dxf': dxf_path, 'scale': scale_label,
                 'fields': fields}

@@ -2461,6 +2461,205 @@ def test_every_part_builds():
 
 # --------------------------------------------------------------------------
 
+def test_margin_still_matches_the_single_line_one():
+    """
+    _margin_for(1) must come out at exactly DIM_MARGIN.
+
+    This is the guard on the whole per-view-margin refactor. Layout used
+    to reserve a hardcoded 11 mm on every view; now it reserves whatever
+    the part's dimension scheme asks for. If the one-line case drifts off
+    11 the scale changes on all sixteen existing sheets at once, and
+    nothing else in the suite would say why.
+    """
+    import lib_techdraw
+
+    one = lib_techdraw._margin_for(1)
+    if abs(one - lib_techdraw.DIM_MARGIN) > 1e-9:
+        raise AssertionError(
+            f"_margin_for(1) is {one}, but DIM_MARGIN is "
+            f"{lib_techdraw.DIM_MARGIN} - every existing sheet just moved")
+
+    if lib_techdraw._margin_for(0) != 0.0:
+        raise AssertionError("a view with no dimensions should reserve nothing")
+
+    # Each further line has to actually buy room, or a stacked chain
+    # writes over the cell edge.
+    previous = one
+    for depth in (2, 3, 4, 5):
+        current = lib_techdraw._margin_for(depth)
+        if current <= previous:
+            raise AssertionError(
+                f"margin for depth {depth} ({current}) did not grow past "
+                f"depth {depth - 1} ({previous})")
+        previous = current
+
+
+def test_view_frame_maps_model_coordinates_onto_the_page():
+    """
+    The frame is what lets a dimension point at a feature rather than at
+    an extent, so its mapping has to be right in both axes - including
+    the Y flip, which is the one that fails silently by drawing an
+    upside-down but entirely plausible-looking sheet.
+    """
+    import lib_techdraw
+
+    cell = (0.0, 0.0, 100.0, 100.0)
+    measurement = (10.0, 20.0, 3.0, 7.0)      # w, h, centre x, centre y
+    frame = lib_techdraw._ViewFrame(measurement, cell, scale=2.0)
+
+    # The model centre must land on the drawing area's centre.
+    middle = lib_techdraw._area_centre(cell)
+    if abs(frame.x(3.0) - middle[0]) > 1e-9 or abs(frame.y(7.0) - middle[1]) > 1e-9:
+        raise AssertionError("the model centre does not map to the cell centre")
+
+    # +1 mm of model X is +scale mm of page X.
+    if abs(frame.x(4.0) - (frame.x(3.0) + 2.0)) > 1e-9:
+        raise AssertionError("X is not scaled correctly")
+
+    # +1 mm of model Y is MINUS scale mm of page Y: TechDraw projects
+    # with Y up, SVG runs it down.
+    if abs(frame.y(8.0) - (frame.y(7.0) - 2.0)) > 1e-9:
+        raise AssertionError("Y is not flipped - the view will come out mirrored")
+
+    # The edges have to agree with the mapping, not be computed a second
+    # independent way.
+    if abs(frame.right - frame.left - 20.0) > 1e-9:
+        raise AssertionError("frame width is not width * scale")
+    if abs(frame.bottom - frame.top - 40.0) > 1e-9:
+        raise AssertionError("frame height is not height * scale")
+
+
+def test_stacked_dimensions_step_clear_of_each_other():
+    """
+    Two dimensions on the same edge must not land on the same line.
+
+    Overlapping dimension lines are the classic failure of automatic
+    dimensioning: the numbers are all correct and the drawing is
+    unreadable.
+    """
+    import lib_techdraw
+
+    cell = (0.0, 0.0, 100.0, 100.0)
+    frame = lib_techdraw._ViewFrame((10.0, 20.0, 0.0, 0.0), cell, scale=2.0)
+    stack = lib_techdraw._DimensionStack(frame)
+
+    first = stack.next('bottom')
+    second = stack.next('bottom')
+    if abs(second - first - lib_techdraw.DIM_STEP) > 1e-9:
+        raise AssertionError(
+            f"second bottom dimension is {second - first} from the first, "
+            f"expected {lib_techdraw.DIM_STEP}")
+
+    # The first line keeps sitting where it always did.
+    if abs(first - (frame.bottom + lib_techdraw.DIM_FIRST)) > 1e-9:
+        raise AssertionError("the first dimension line moved")
+
+    # Each edge counts separately, and each grows AWAY from the geometry.
+    if stack.next('left') >= frame.left:
+        raise AssertionError("a left dimension landed on or inside the view")
+    if stack.next('top') >= frame.top:
+        raise AssertionError("a top dimension landed on or inside the view")
+    if stack.next('right') <= frame.right:
+        raise AssertionError("a right dimension landed on or inside the view")
+
+    # reach has to cover the text too, otherwise the layout reserves
+    # room for the lines and the numbers hang off the end of the cell.
+    if stack.reach('bottom') < (second - frame.bottom):
+        raise AssertionError("reach does not cover the outermost line")
+    if stack.reach('right') <= 0.0:
+        raise AssertionError("an edge that was used reports no reach")
+
+
+def test_narrow_dimensions_put_their_arrows_outside():
+    """
+    A feature too small to fit two arrowheads and a number between its
+    extension lines gets them outside, pointing in (ISO 129-1).
+
+    None of the sixteen catalog parts currently triggers this at the
+    scales they are drawn to, so it is exercised directly - otherwise the
+    branch ships untested and fails the first time somebody dimensions a
+    2 mm chamfer or a groove width.
+    """
+    import re
+    import lib_techdraw
+
+    narrow = lib_techdraw._horizontal_dimension(10.0, 13.0, 20.0, 25.0, '3')
+    wide = lib_techdraw._horizontal_dimension(10.0, 40.0, 20.0, 25.0, '30')
+
+    if 'text-anchor="middle"' not in wide:
+        raise AssertionError("a roomy dimension should centre its value")
+    if 'text-anchor="start"' not in narrow:
+        raise AssertionError(
+            "a narrow dimension should put its value off to the side, "
+            "not squeeze it between two arrowheads")
+
+    # Both still carry exactly two arrowheads - outside placement moves
+    # them, it does not drop one.
+    if narrow.count('<polygon') != 2:
+        raise AssertionError(
+            f"narrow dimension has {narrow.count('<polygon')} arrowheads, "
+            f"expected 2")
+
+    # The dimension line has to run PAST both extension lines so the
+    # arrows have something to sit on.
+    span = re.search(r'M (-?[\d.]+),25\.000 L (-?[\d.]+),25\.000', narrow)
+    if not span:
+        raise AssertionError("no dimension line found in the narrow case")
+    start, end = float(span.group(1)), float(span.group(2))
+    if start >= 10.0 or end <= 13.0:
+        raise AssertionError(
+            f"narrow dimension line runs {start}..{end}, which does not "
+            f"extend past the 10..13 feature it measures")
+
+    # The vertical case takes the same branch.
+    tall = lib_techdraw._vertical_dimension(10.0, 40.0, 20.0, 15.0, '30')
+    short = lib_techdraw._vertical_dimension(10.0, 13.0, 20.0, 15.0, '3')
+    if 'text-anchor="start"' not in short:
+        raise AssertionError("a short vertical dimension kept its value inside")
+    if short.count('<polygon') != 2:
+        raise AssertionError("short vertical dimension lost an arrowhead")
+    if 'text-anchor="middle"' not in tall:
+        raise AssertionError("a roomy vertical dimension should centre its value")
+
+
+def test_dense_layout_trades_the_isometric_for_room():
+    """
+    A heavily dimensioned part gives up the pictorial view and takes its
+    column. The isometric is the one thing on the sheet nobody measures
+    off, so it is what should go when the dimensions need the space.
+    """
+    import lib_techdraw
+
+    measurements = {
+        'FrontView': (60.0, 20.0, 0.0, 0.0),
+        'TopView': (60.0, 60.0, 0.0, 0.0),
+    }
+    normal = lib_techdraw._layout_cells(measurements)
+    dense = lib_techdraw._layout_cells(measurements, dense=True)
+
+    if 'IsoView' not in normal:
+        raise AssertionError("the normal layout should still place an isometric")
+    if 'IsoView' in dense:
+        raise AssertionError("a dense layout should not place an isometric")
+
+    normal_w = normal['FrontView'][2]
+    dense_w = dense['FrontView'][2]
+    if dense_w <= normal_w:
+        raise AssertionError(
+            f"dense front view is {dense_w} wide against the normal "
+            f"{normal_w} - it did not gain the isometric's column")
+
+    # With a cutting-data table on the sheet the wide column has to stop
+    # short of it rather than run underneath.
+    dense_table = lib_techdraw._layout_cells(measurements, with_table=True,
+                                             dense=True)
+    right_edge = dense_table['FrontView'][0] + dense_table['FrontView'][2]
+    if right_edge > lib_techdraw.TABLE_BOX[0]:
+        raise AssertionError(
+            f"dense view reaches x={right_edge}, running into the data "
+            f"table at x={lib_techdraw.TABLE_BOX[0]}")
+
+
 CATALOG_TESTS = [
     test_metric_threads,
     test_parallel_keys,
@@ -2518,6 +2717,11 @@ GEOMETRY_TESTS = [
     test_pulley_rejects_bad_geometry,
     test_sprocket_duplex_spacing,
     test_sprocket_rejects_bad_geometry,
+    test_margin_still_matches_the_single_line_one,
+    test_view_frame_maps_model_coordinates_onto_the_page,
+    test_stacked_dimensions_step_clear_of_each_other,
+    test_narrow_dimensions_put_their_arrows_outside,
+    test_dense_layout_trades_the_isometric_for_room,
     test_drawings_never_import_the_gui,
     test_drawing_writes_svg_and_dxf,
     test_drawing_views_stay_inside_their_cells,
