@@ -1498,6 +1498,19 @@ def test_washer_is_built_to_its_stated_diameters():
 
 
 def test_dimensions_stay_on_the_sheet():
+    """
+    Nothing a drawing puts on the page may fall outside the frame.
+
+    This test used to check three named parts, draw them WITHOUT their
+    dimension scheme, and look only at arrowheads. All three gaps
+    mattered: it was silent while the box housing pushed its length
+    dimension to y=9.7 on a frame that starts at 10. The text escaped and
+    the arrows did not, because a dimension line sits 1.2 mm below its
+    own numerals - so checking arrows alone cannot see it.
+
+    It now draws every part the way the worker does, scheme included, and
+    checks the text as well.
+    """
     import lib_techdraw
     import re
 
@@ -1505,25 +1518,60 @@ def test_dimensions_stay_on_the_sheet():
     if not os.path.isdir(output):
         os.makedirs(output)
     try:
-        for part_id in ('sprocket', 'stepped_shaft', 'pillow_block'):
-            spec = parts_catalog.get_part(part_id)
+        for part_id, spec in sorted(parts_catalog.CATALOG.items()):
+            if not spec.get('drawing'):
+                continue
             raw = [str(p['default']) for p in spec['params']]
             args, kwargs, values = parts_catalog.resolve_args(spec, raw)
             shape = parts_catalog.load_factory(spec)(*args, **kwargs)
-            written = lib_techdraw.create_drawing(shape, part_id, values, output)
+
+            # Exactly what freecad_worker passes, or the scheme path -
+            # the one carrying all the new dimensions - goes unchecked.
+            table = spec.get('data_table')
+            dimensions = spec.get('dimensions')
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output,
+                table_rows=(parts_catalog.load_hook(table)(values)
+                            if table else None),
+                fits=spec.get('fits'),
+                runout=spec.get('runout'),
+                section=spec.get('section', False),
+                hatch_limit=(parts_catalog.load_hook(spec['hatch_limit'])(values)
+                             if spec.get('hatch_limit') else None),
+                scheme=(parts_catalog.load_hook(dimensions)(
+                            values, spec.get('fits'))
+                        if dimensions else None))
 
             with open(written['svg'], 'r', encoding='utf-8') as handle:
                 svg = handle.read()
 
-            # Arrowheads are the extremities of a dimension, so if they
-            # are on the sheet the dimension is.
+            def inside(x, y):
+                return 20 <= x <= 287 and 10 <= y <= 200
+
             for points in re.findall(r'<polygon points="([^"]*)"', svg):
                 for pair in points.split():
                     x, y = (float(n) for n in pair.split(','))
-                    if not (20 <= x <= 287 and 10 <= y <= 200):
+                    if not inside(x, y):
                         raise AssertionError(
                             f"{part_id}: dimension arrow at {x:.1f},{y:.1f} "
                             f"is off the drawing frame")
+
+            for x, y, text in re.findall(
+                    r'<text x="([\d.-]+)" y="([\d.-]+)"[^>]*>([^<]*)</text>',
+                    svg):
+                if not inside(float(x), float(y)):
+                    raise AssertionError(
+                        f"{part_id}: text {text!r} at {float(x):.1f},"
+                        f"{float(y):.1f} is off the drawing frame")
+
+            # A scheme entry that could not be placed is reported on the
+            # sheet rather than dropped - so if one is reported, the
+            # scheme is wrong and the drawing is missing a dimension.
+            if 'not placed' in svg:
+                note = re.search(r'>([^<>]*not placed[^<>]*)<', svg)
+                raise AssertionError(
+                    f"{part_id}: {note.group(1) if note else 'a dimension'} "
+                    f"- the scheme names a feature that view does not have")
 
             for kind in ('svg', 'dxf'):
                 os.remove(written[kind])

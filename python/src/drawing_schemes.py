@@ -78,6 +78,12 @@ def linear(view, axis, start, end, text=None, edge=None, ref=False):
 
     'start' and 'end' are offsets in millimetres from the view's minimum
     along 'axis' - 0 is the left edge for 'u', the bottom edge for 'v'.
+
+    Prefer 'bottom' and 'left'. Those are the two edges the layout
+    reserves room on, so stacking there is paid for; 'top' and 'right'
+    borrow whatever gap happens to be next to the view and are not
+    accounted for anywhere. The box housing put its length on 'top' and
+    pushed the numerals to y=9.7 on a frame that starts at 10.
     """
     if axis not in VALID_AXES:
         raise ValueError(f"axis must be one of {VALID_AXES}, got {axis!r}")
@@ -744,6 +750,116 @@ def dimension_precision_shoulder_screw(values, fits=None):
         radial_note('FrontView', 0.0, total - head / 2.0,
                     f"HEX SOCKET {format_value(values['s'])} A/F",
                     towards=(-1.0, -1.0)),
+    ])
+
+
+def dimension_flange(values, fits=None):
+    """
+    A circular flange.
+
+    The bolt circle is the dimension the part exists for and the one the
+    sheet did not have. It cannot be a diameter dimension: a PCD is a
+    construction circle with no edge anywhere in the geometry, so there
+    is nothing for a diameter arrow to touch. It is a hole-pattern
+    callout instead - '4x ⌀9 EQ SP on ⌀75 PCD' - which is how a flange
+    drawing states it anyway, and which carries the hole count too.
+    """
+    import standards
+
+    fits = fits or {}
+    outer = values['outer_diameter']
+    pcd = values['bolt_circle_diameter']
+
+    return validate([
+        linear('FrontView', 'v', 0.0, values['thickness']),
+        linear('FrontView', 'u', 0.0, outer,
+               text=DIAMETER + format_value(outer)),
+        diameter('TopView', values['bore_diameter'],
+                 fit=fits.get('bore_diameter'), datum='A',
+                 roughness=standards.roughness('bore')),
+        radial_note('TopView', pcd / 2.0, outer / 2.0,
+                    hole_pattern(int(values['num_bolts']),
+                                 values['bolt_hole_diameter'], pcd)),
+    ])
+
+
+def dimension_pillow_block(values, fits=None):
+    """
+    A pillow block.
+
+    Centre height is the whole point of the component - it is what sets
+    where the shaft runs - and the sheet did not state it. Nor did it
+    state the bolt spacing, without which the part cannot be mounted.
+
+    Its bore axis is Y, so unlike every other bored part here the bore
+    is a circle on the FRONT view and not on the axial one. The block
+    is also not sectioned, for the same reason: the cut plane is XZ and
+    would slice across the bore rather than along it.
+    """
+    import standards
+
+    fits = fits or {}
+    base = values['base_length']
+    spacing = values['bolt_spacing']
+    centre_height = values['center_height']
+    total_height = centre_height + values['boss_diameter'] / 2.0
+
+    return validate([
+        # Height to the shaft axis, then the whole thing.
+        linear('FrontView', 'v', 0.0, centre_height),
+        linear('FrontView', 'v', 0.0, values['base_thickness'], edge='right'),
+        linear('FrontView', 'v', 0.0, total_height, edge='right'),
+        # Base length, and the mounting centres inside it.
+        linear('FrontView', 'u', (base - spacing) / 2.0,
+               (base + spacing) / 2.0),
+        linear('FrontView', 'u', 0.0, base),
+        diameter('FrontView', values['bore_diameter'],
+                 fit=fits.get('bore_diameter'), datum='A',
+                 roughness=standards.roughness('bore')),
+        linear('TopView', 'v', 0.0, values['housing_width']),
+        note('TopView', u=(base - spacing) / 2.0,
+             v=values['housing_width'] / 2.0,
+             text=(f"2× {format_value(values['bolt_hole_diameter'])} × "
+                   f"{format_value(values['bolt_slot_length'])} SLOT"),
+             towards=(-1.0, -1.0)),
+    ])
+
+
+def dimension_l_bracket(values, fits=None):
+    """
+    An L-bracket.
+
+    Its extents were already on the sheet; its THICKNESS was not, and
+    without that the part cannot be made - the extents alone describe a
+    solid block. Both legs are dimensioned, because they are separate
+    features even where one parameter drives them.
+    """
+    thickness = values['thickness']
+    return validate([
+        linear('FrontView', 'u', 0.0, thickness),
+        linear('FrontView', 'u', 0.0, values['length']),
+        linear('FrontView', 'v', 0.0, thickness),
+        linear('FrontView', 'v', 0.0, values['height'], edge='right'),
+        linear('TopView', 'v', 0.0, values['width']),
+    ])
+
+
+def dimension_housing(values, fits=None):
+    """
+    A box housing.
+
+    Same gap as the bracket: the sheet gave three extents and no wall
+    thickness, which describes a solid block rather than a box. The
+    front view is a section, so the wall and the floor are both plainly
+    there to be dimensioned.
+    """
+    wall = values['wall_thickness']
+    return validate([
+        linear('FrontView', 'u', 0.0, wall),
+        linear('FrontView', 'u', 0.0, values['outer_length']),
+        linear('FrontView', 'v', 0.0, wall),
+        linear('FrontView', 'v', 0.0, values['total_height'], edge='right'),
+        linear('TopView', 'v', 0.0, values['outer_width']),
     ])
 
 
