@@ -631,7 +631,8 @@ def dimension_v_belt_pulley(values, fits=None):
     scheme.append(radial_note(
         'FrontView', values['d_out'] / 2.0, values['w_pulley'] / 2.0,
         text=(f"V-GROOVE {format_value(values['v_angle'])}° × "
-              f"{format_value(values['v_depth'])} DEEP"),
+              f"{format_value(values['v_depth'])} DEEP × "
+              f"{format_value(values['v_width'])} WIDE"),
         towards=(1.0, -1.0)))
 
     # The one keyed part in the catalog with no cutting-data table, so
@@ -675,7 +676,7 @@ def dimension_hex_bolt(values, fits=None):
         linear('FrontView', 'v', head, total),
         linear('FrontView', 'v', 0.0, total, edge='right'),
         radial_note('FrontView', thread['diameter'] / 2.0,
-                    head + length / 2.0,
+                    total * 0.25,
                     thread_callout(f"M{thread['diameter']:g}×"
                                    f"{format_value(thread['pitch'])}")),
         # Across flats is the spanner size, so it is stated on the view
@@ -707,7 +708,12 @@ def dimension_socket_screw(values, fits=None):
         linear('FrontView', 'v', length, total),
         linear('FrontView', 'v', 0.0, total, edge='right'),
         diameter('TopView', screw['head_diameter']),
-        radial_note('FrontView', screw['diameter'] / 2.0, length / 2.0,
+        # A quarter of the way up, not half: the overall length on
+        # the opposite edge prints its value at the middle of its span,
+        # and a leader level with it lands straight on top. A third was
+        # not far enough - it cleared the socket screw and collided on
+        # the hex bolt, whose head is a larger share of its length.
+        radial_note('FrontView', screw['diameter'] / 2.0, total * 0.25,
                     thread_callout(f"M{screw['diameter']:g}×"
                                    f"{format_value(screw['pitch'])}")),
         radial_note('FrontView', 0.0, length + head / 2.0,
@@ -817,6 +823,9 @@ def dimension_pillow_block(values, fits=None):
                  fit=fits.get('bore_diameter'), datum='A',
                  roughness=standards.roughness('bore')),
         linear('TopView', 'v', 0.0, values['housing_width']),
+        diameter('FrontView', values['boss_diameter']),
+        linear('TopView', 'u', (base - values['pillar_width']) / 2.0,
+               (base + values['pillar_width']) / 2.0),
         note('TopView', u=(base - spacing) / 2.0,
              v=values['housing_width'] / 2.0,
              text=(f"2× {format_value(values['bolt_hole_diameter'])} × "

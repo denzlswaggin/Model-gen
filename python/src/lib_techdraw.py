@@ -216,17 +216,26 @@ def _format_value(value):
 
 
 def _parameter_lines(part_type, params, material, thread_note,
-                     scale_label=None, notes=(), include_params=True):
+                     scale_label=None, notes=(), include_params=False):
     """
     The note block, most important first.
 
-    Order matters because the block holds about ten lines and anything
-    past that is truncated. A note saying hidden detail was omitted is
-    worth more than the fourteenth parameter, so notes come first - they
-    were being pushed off the sheet by the parameter list otherwise.
+    No parameter dump. The block used to end with a list of
+    "step1_diameter = 20" lines, which is not something a drawing
+    carries - a drawing DIMENSIONS its parameters - and it overflowed:
+    the V-belt pulley's ran off the end with "... 6 more", so the sheet
+    was hiding numbers rather than stating them.
 
-    'include_params' is off for parts that carry a cutting-data table,
-    where listing the same numbers twice just crowds the sheet.
+    That list was worth keeping only while parts had no dimension scheme
+    and the sheet genuinely could not show where the numbers went. All
+    sixteen carry one now, and everything the dump used to hold is
+    either a dimension, a cutting-data row, or a relief the part's own
+    standard specifies - checked parameter by parameter across the whole
+    catalog. 'include_params' stays for anything that wants the old
+    behaviour back.
+
+    Order still matters for what remains: a note saying hidden detail
+    was omitted has to survive, so notes come first.
     """
     # Part, material and scale live in the title block now, so repeating
     # them here just crowds a box that only holds about five lines.
@@ -944,11 +953,37 @@ def _section_fragment(groups, scale, hatch_spacing_page=2.6, limit=None):
 
     if not outline:
         return ''
+
+    # The axis. A section through a turned part is symmetric about it,
+    # and without it drawn there is nothing on the view saying so - and
+    # nothing for the diameters to be measured from. ISO 128 wants a
+    # centre line on every axis of symmetry; the projected views get
+    # theirs from _centre_marks, which a section never reaches because
+    # it replaces the projection rather than annotating it.
+    #
+    # Built in model coordinates like the rest of the fragment, so the
+    # group transform scales it with everything else.
+    axis = ''
+    all_v = [y for faces, _ in groups for face in faces
+             for vertex in face.Vertexes for y in (vertex.Point.z,)]
+    if all_v:
+        overshoot = 3.0 / max(scale, 1e-9)
+        low, high = min(all_v) - overshoot, max(all_v) + overshoot
+        dashes = ','.join(f'{float(part) / max(scale, 1e-9):.3f}'
+                          for part in DASH_CENTRE.split(','))
+        axis = (
+            f'<g fill="none" stroke="#000000" '
+            f'stroke-width="{WIDTH_CENTRE / max(scale, 1e-9):.4f}" '
+            f'stroke-dasharray="{dashes}">'
+            f'<path d="M 0,{low:.4f} L 0,{high:.4f}" /></g>'
+        )
+
     return (
         f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_VISIBLE}">'
         + ''.join(outline) + '</g>'
         + f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">'
         + ''.join(hatch_paths) + '</g>'
+        + axis
     )
 
 
@@ -965,7 +1000,7 @@ def _section_measure(groups):
             (max(us) + min(us)) / 2.0, (max(vs) + min(vs)) / 2.0)
 
 
-def _surface_finish(x, y, ra, machined=True, text_size=2.5):
+def _surface_finish(x, y, ra, machined=True, text_size=2.5, mirror=False):
     """
     ISO 1302 surface finish symbol: the open V, with a bar across it when
     material removal is required, and the Ra value on its tail.
@@ -985,9 +1020,18 @@ def _surface_finish(x, y, ra, machined=True, text_size=2.5):
     s = text_size * 0.28
     tail = len(label) * text_size * 0.55 + 0.8
 
+    # 'mirror' runs the whole mark - V, bar and tail - to the LEFT of its
+    # apex instead of the right. Needed wherever the space to the right
+    # of a feature is already taken: on a keyed bore the keyway callout
+    # owns the top and the datum owns the bottom, so the finish mark has
+    # only the left side left, and unmirrored its 12 mm tail reached back
+    # across the bore.
+    way = -1.0 if mirror else 1.0
+    tail = way * tail
+
     apex_x, apex_y = x, y
-    left_x, left_y = x - 3.0 * s, y - 5.2 * s
-    right_x, right_y = x + 6.0 * s, y - 10.4 * s
+    left_x, left_y = x - way * 3.0 * s, y - 5.2 * s
+    right_x, right_y = x + way * 6.0 * s, y - 10.4 * s
 
     parts = [f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
              f'<path d="M {left_x:.2f},{left_y:.2f} L {apex_x:.2f},{apex_y:.2f} '
@@ -1001,10 +1045,13 @@ def _surface_finish(x, y, ra, machined=True, text_size=2.5):
     parts.append('</g>')
 
     # Sat on the tail, reading from its start, as ISO 1302 places it.
+    # A mirrored mark's tail runs left, so its label hangs off the far
+    # end of it and is anchored there.
+    anchor = ' text-anchor="end"' if mirror else ''
     parts.append(
-        f'<text x="{right_x + 0.6 * s:.2f}" y="{right_y - 0.8 * s:.2f}" '
-        f'font-family="Arial" font-size="{text_size:.2f}" fill="#000000">'
-        f'{_escape(label)}</text>')
+        f'<text x="{right_x + way * 0.6 * s:.2f}" y="{right_y - 0.8 * s:.2f}" '
+        f'font-family="Arial" font-size="{text_size:.2f}" fill="#000000"'
+        f'{anchor}>{_escape(label)}</text>')
     return ''.join(parts)
 
 
@@ -1247,10 +1294,17 @@ def _scheme_dimensions(scheme, name, frame, stack, circles):
             # other even once they are outside the circle.
             reach = max(measured * frame.scale, 6.0)
             if item.get('roughness'):
-                # Apex on the surface, symbol growing upward and away.
+                # LEFT of the feature, tail running further left.
+                #
+                # The top of a bore belongs to its keyway - DIN 6885 cuts
+                # it in +Y, which projects straight up - and the bottom
+                # to the datum. Putting the finish mark on top of the
+                # feature printed it through the keyway callout on the
+                # V-belt pulley, the two sitting 2.6 mm apart on the same
+                # line.
                 pieces.append(_surface_finish(
-                    page_x, page_y - reach,
-                    item['roughness'], text_size=2.2))
+                    page_x - reach, page_y,
+                    item['roughness'], text_size=2.2, mirror=True))
             if item.get('datum'):
                 # Triangle pointing up at the surface from below.
                 pieces.append(_datum_label(page_x, page_y + reach,
@@ -2078,7 +2132,7 @@ def create_drawing(shape, part_type, params, output_dir,
 
         lines = _parameter_lines(part_type, params, material, thread_note,
                                  scale_label=scale_label, notes=notes,
-                                 include_params=not table_rows)
+                                 include_params=False)
         with open(svg_path, 'w', encoding='utf-8') as handle:
             handle.write(_svg_sheet(
                 template_text, placed, lines, scale, scale_label,

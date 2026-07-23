@@ -1135,12 +1135,21 @@ def test_drawing_writes_svg_and_dxf():
     import xml.etree.ElementTree as ElementTree
     ElementTree.fromstring(svg)
 
-    # The sheet has to carry the values the part was built from. Part,
-    # material and scale moved into the title block; the note block keeps
-    # the thread callout and the build parameters.
-    for expected in ('testbolt', 'bolt_length = 30', 'Thread: M8 - 6g'):
+    # Part, material and scale live in the title block; the note block
+    # keeps the thread callout.
+    #
+    # It no longer lists "bolt_length = 30" and should not: a drawing
+    # dimensions its parameters rather than tabulating them, and that
+    # list was overflowing the box. This part is built ad hoc with no
+    # dimension scheme, so what has to be checked instead is that the
+    # generic fallback still puts the size on the sheet - 5.3 of head
+    # plus 30 of shank.
+    for expected in ('testbolt', 'Thread: M8 - 6g', '35.3'):
         if expected not in svg:
             raise AssertionError(f"sheet is missing {expected!r}")
+    if 'bolt_length = 30' in svg:
+        raise AssertionError(
+            "the raw parameter dump is back in the note block")
     if written['fields']['TITLE'] != 'testbolt':
         raise AssertionError("title block does not name the part")
 
@@ -2669,6 +2678,110 @@ def test_shaft_scheme_states_what_a_turner_needs():
         raise AssertionError(f"no DIN 332 centre hole note in: {notes}")
 
 
+def _text_boxes(svg, above_y=150.0):
+    """
+    Every annotation on the sheet as (x0, y0, x1, y1, text), in page mm.
+
+    Rotated text has its extents swapped - a vertical dimension value is
+    tall and narrow, not wide and short - which matters, because those
+    are exactly the ones that sit closest to their neighbours.
+
+    Below 'above_y' is the title block and the notes strip, which are
+    tables: their text is meant to sit in tight rows and is not checked.
+    """
+    import re
+
+    boxes = []
+    for match in re.finditer(r'<text ([^>]*)>([^<]*)</text>', svg):
+        attrs, text = match.group(1), match.group(2)
+        if not text.strip():
+            continue
+        x = float(re.search(r'x="([\d.-]+)"', attrs).group(1))
+        y = float(re.search(r'y="([\d.-]+)"', attrs).group(1))
+        size = float(re.search(r'font-size="([\d.]+)"', attrs).group(1))
+        anchor = re.search(r'text-anchor="(\w+)"', attrs)
+        anchor = anchor.group(1) if anchor else 'start'
+        width = len(text) * size * 0.55
+
+        if 'rotate' in attrs:
+            box = (x - size, y - width / 2.0, x, y + width / 2.0)
+        else:
+            if anchor == 'middle':
+                left = x - width / 2.0
+            elif anchor == 'end':
+                left = x - width
+            else:
+                left = x
+            box = (left, y - size, left + width, y)
+        if box[1] < above_y:
+            boxes.append(box + (text,))
+    return boxes
+
+
+def test_no_two_annotations_are_printed_on_top_of_each_other():
+    """
+    Overlapping text is the fault that gets a drawing bounced before
+    anybody looks at the geometry.
+
+    Checked as every pair on every sheet rather than at the few places I
+    happened to suspect: the V-belt pulley printed "Ra 1.6" and its
+    keyway callout at the same y, 2.6 mm apart, and the socket screw put
+    its overall length through its thread callout. I had looked at both
+    sheets and seen neither.
+    """
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_overlap')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        complaints = []
+        for part_id, spec in sorted(parts_catalog.CATALOG.items()):
+            if not spec.get('drawing'):
+                continue
+            raw = [str(p['default']) for p in spec['params']]
+            args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            table = spec.get('data_table')
+            dimensions = spec.get('dimensions')
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output,
+                table_rows=(parts_catalog.load_hook(table)(values)
+                            if table else None),
+                fits=spec.get('fits'), runout=spec.get('runout'),
+                section=spec.get('section', False),
+                hatch_limit=(parts_catalog.load_hook(spec['hatch_limit'])(values)
+                             if spec.get('hatch_limit') else None),
+                scheme=(parts_catalog.load_hook(dimensions)(
+                            values, spec.get('fits'))
+                        if dimensions else None))
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                svg = handle.read()
+
+            boxes = _text_boxes(svg)
+            for i in range(len(boxes)):
+                for j in range(i + 1, len(boxes)):
+                    a, b = boxes[i], boxes[j]
+                    clear = (a[2] <= b[0] or b[2] <= a[0]
+                             or a[3] <= b[1] or b[3] <= a[1])
+                    if not clear:
+                        complaints.append(
+                            f"{part_id}: {a[4]!r} overlaps {b[4]!r}")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+
+        if complaints:
+            raise AssertionError(
+                f"{len(complaints)} overlapping annotation pair(s):\n  "
+                + '\n  '.join(complaints))
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
 def test_feature_marks_sit_outside_the_feature():
     """
     The roughness symbol and the datum triangle must not be drawn inside
@@ -3707,6 +3820,7 @@ GEOMETRY_TESTS = [
     test_dense_layout_trades_the_isometric_for_room,
     test_the_isometric_is_only_dropped_when_it_buys_something,
     test_turned_part_schemes_state_their_defining_dimensions,
+    test_no_two_annotations_are_printed_on_top_of_each_other,
     test_feature_marks_sit_outside_the_feature,
     test_datum_triangle_points_at_its_surface,
     test_the_front_view_is_not_mirrored,
