@@ -2621,6 +2621,166 @@ def test_shaft_scheme_states_what_a_turner_needs():
         raise AssertionError(f"no DIN 332 centre hole note in: {notes}")
 
 
+def test_runout_always_has_a_datum_to_point_at():
+    """
+    Every part declaring a runout must letter the feature it is called
+    against.
+
+    The generic pass lettered fitted bores by itself, so this held for
+    free until schemes turned that pass off. A scheme that forgets it
+    leaves a control frame reading "runout 0.05 to A" on a sheet with no
+    A anywhere - a tolerance with its subject missing, on a drawing that
+    otherwise looks complete.
+    """
+    import parts_catalog
+
+    for part_id, spec in sorted(parts_catalog.CATALOG.items()):
+        if not spec.get('runout') or not spec.get('dimensions'):
+            continue
+        _a, _k, values = parts_catalog.resolve_args(
+            spec, [str(p['default']) for p in spec['params']])
+        scheme = parts_catalog.load_hook(spec['dimensions'])(
+            values, spec.get('fits'))
+        lettered = [item for item in scheme if item.get('datum')]
+        if not lettered:
+            raise AssertionError(
+                f"{part_id} declares runout {spec['runout']} but its scheme "
+                f"letters no datum")
+
+
+def test_transmission_schemes_leave_cutting_data_to_the_table():
+    """
+    A gear drawing states what a machinist turns and bores. What the
+    hobber needs - module, tooth count, pressure angle, pitch and root
+    diameters - is cutting data and belongs in the table, because you
+    cannot put a dimension arrow on "module 2".
+
+    Also checks the keyway is stated once and not twice. keyway_rows
+    already puts it in the table, with its P9 class and the over-bore
+    distance a slip gauge can actually reach; a leader repeating it as a
+    bare depth would be both duplicated and the weaker of the two.
+    """
+    import parts_catalog
+    import standards
+
+    for part_id in ('spur_gear', 'helical_gear', 'sprocket', 'timing_pulley'):
+        spec = parts_catalog.get_part(part_id)
+        _a, _k, values = parts_catalog.resolve_args(
+            spec, [str(p['default']) for p in spec['params']])
+        scheme = parts_catalog.load_hook(spec['dimensions'])(
+            values, spec.get('fits'))
+        texts = ' | '.join(item['text'] for item in scheme)
+
+        # The pitch and root diameters are the table's business. Not
+        # every part has both - a timing pulley states a groove depth
+        # where a gear states a root diameter - so whichever it has are
+        # the ones checked, and it must have at least one.
+        table = dict(parts_catalog.load_hook(spec['data_table'])(values))
+        present = [row for row in ('Pitch dia', 'Root dia') if row in table]
+        if not present:
+            raise AssertionError(
+                f"{part_id}: table carries neither pitch nor root diameter")
+        for row in present:
+            if table[row] in texts:
+                raise AssertionError(
+                    f"{part_id} dimensions {row} ({table[row]}) on the view; "
+                    f"it belongs in the table only: {texts}")
+
+        # The keyway is stated in the table, so not again on the view.
+        if standards.keyway_rows(values) and 'DIN 6885' in texts:
+            raise AssertionError(
+                f"{part_id} repeats its keyway as a leader when the table "
+                f"already carries it: {texts}")
+
+        # But the bore and the outside diameter ARE the view's business.
+        bore = values.get('bore_diameter')
+        if f"⌀{drawing_schemes_format(bore)}" not in texts:
+            raise AssertionError(f"{part_id} does not dimension its bore: {texts}")
+
+
+def drawing_schemes_format(value):
+    import drawing_schemes
+    return drawing_schemes.format_value(value)
+
+
+def test_scheme_lengths_match_the_projected_part():
+    """
+    Every axial dimension a scheme states must agree with the projection
+    it is drawn on.
+
+    This is the check that catches an arithmetic slip in a scheme, and it
+    caught a real one: a timing pulley's bottom flange is built at
+    z = -flange_thickness, so its view starts a millimetre below the belt
+    face. Measuring the belt width from the view minimum stated it as 14
+    on a 15 mm pulley - a plausible number, on a valid drawing, that was
+    simply wrong.
+    """
+    import lib_techdraw
+    import parts_catalog
+
+    output = os.path.join(_HERE, '_test_axial')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        for part_id, spec in sorted(parts_catalog.CATALOG.items()):
+            if not spec.get('dimensions'):
+                continue
+            args, kwargs, values = parts_catalog.resolve_args(
+                spec, [str(p['default']) for p in spec['params']])
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            scheme = parts_catalog.load_hook(spec['dimensions'])(
+                values, spec.get('fits'))
+
+            doc = FreeCAD.newDocument('axial')
+            try:
+                obj = doc.addObject('Part::Feature', 'P')
+                obj.Shape = shape
+                doc.recompute()
+                template = lib_techdraw._default_template()
+                tpl = doc.addObject('TechDraw::DrawSVGTemplate', 'T')
+                tpl.Template = template.replace(os.sep, '/')
+                page = doc.addObject('TechDraw::DrawPage', 'Pg')
+                page.Template = tpl
+                view = doc.addObject('TechDraw::DrawViewPart', 'FrontView')
+                view.Source = [obj]
+                view.Direction = FreeCAD.Vector(0, -1, 0)
+                page.addView(view)
+                doc.recompute()
+                measured = lib_techdraw._measure(view)[1]
+            finally:
+                FreeCAD.closeDocument(doc.Name)
+
+            axial = [item for item in scheme
+                     if item['kind'] == 'linear'
+                     and item['view'] == 'FrontView'
+                     and item['axis'] == 'v']
+            if not axial:
+                continue
+
+            # Nothing may reach past the end of the part, and the
+            # outermost dimension must reach exactly to it.
+            furthest = max(item['end'] for item in axial)
+            if furthest > measured + 0.05:
+                raise AssertionError(
+                    f"{part_id}: a dimension ends at {furthest:.3f} on a part "
+                    f"that projects {measured:.3f} long")
+            if abs(furthest - measured) > 0.05:
+                raise AssertionError(
+                    f"{part_id}: the axial dimensions reach {furthest:.3f} but "
+                    f"the part projects {measured:.3f} - something is missing "
+                    f"or measured from the wrong end")
+            for item in axial:
+                if item['start'] < -0.05:
+                    raise AssertionError(
+                        f"{part_id}: a dimension starts at {item['start']:.3f}, "
+                        f"before the part begins")
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
 def test_scheme_depth_drives_the_margin():
     """
     Only the two margin edges count toward the reservation, and the
@@ -3081,6 +3241,8 @@ CATALOG_TESTS = [
     test_scheme_descriptors_validate,
     test_dimension_values_keep_their_decimals,
     test_shaft_scheme_states_what_a_turner_needs,
+    test_runout_always_has_a_datum_to_point_at,
+    test_transmission_schemes_leave_cutting_data_to_the_table,
     test_scheme_depth_drives_the_margin,
     test_schemes_module_is_freecad_free,
     test_drawing_can_be_switched_off,
@@ -3116,6 +3278,7 @@ GEOMETRY_TESTS = [
     test_sprocket_duplex_spacing,
     test_sprocket_rejects_bad_geometry,
     test_a_scheme_actually_reaches_the_sheet,
+    test_scheme_lengths_match_the_projected_part,
     test_margin_still_matches_the_single_line_one,
     test_view_frame_maps_model_coordinates_onto_the_page,
     test_stacked_dimensions_step_clear_of_each_other,

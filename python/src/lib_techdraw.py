@@ -1212,8 +1212,27 @@ def _scheme_dimensions(scheme, name, frame, stack, circles):
             pieces.append(draw(page_x, page_y, measured * frame.scale,
                                item['text'], angle_deg=angle))
 
+            # A functional surface carries its finish and, if the scheme
+            # letters it, its datum. Placed exactly where the generic
+            # pass put them, so a part that gains a scheme does not
+            # quietly lose the marks it already had.
+            reach = measured * frame.scale
+            if item.get('roughness'):
+                pieces.append(_surface_finish(
+                    page_x + reach * 0.7, page_y + reach * 0.7,
+                    item['roughness'], text_size=2.2))
+            if item.get('datum'):
+                pieces.append(_datum_label(page_x, page_y + reach,
+                                           item['datum'], size=0.9))
+
         elif kind == 'note':
-            at_x = frame.from_min_u(item['u'])
+            # 'from_axis' measures u out from the view's centreline
+            # instead of from its left edge - the only anchor that works
+            # on a section, whose width is not a diameter.
+            if item.get('from_axis'):
+                at_x = frame.middle_x + item['u'] * frame.scale
+            else:
+                at_x = frame.from_min_u(item['u'])
             at_y = frame.from_min_v(item['v'])
             towards = item.get('towards') or (1.0, -1.0)
             pieces.append(_leader_note(at_x, at_y, item['text'],

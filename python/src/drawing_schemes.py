@@ -93,13 +93,20 @@ def linear(view, axis, start, end, text=None, edge=None, ref=False):
             'text': text, 'edge': edge}
 
 
-def diameter(view, value, text=None, fit=None, ref=False, angle=None):
+def diameter(view, value, text=None, fit=None, ref=False, angle=None,
+             datum=None, roughness=None):
     """
     A diameter, anchored by matching 'value' against a measured circle.
 
     Anchored by value rather than by position because the renderer
     recovers circles from the projection and knows what size each one is,
     not which parameter it came from.
+
+    'datum' letters the feature so a control frame can point at it. A
+    runout called against datum A with no A anywhere on the sheet is not
+    a tolerance, it is a sentence with the subject missing - and that is
+    exactly what a scheme produces if it forgets this, because the
+    generic pass used to letter fitted bores by itself.
     """
     if text is None:
         text = DIAMETER + format_value(value)
@@ -108,7 +115,8 @@ def diameter(view, value, text=None, fit=None, ref=False, angle=None):
     if ref:
         text = f"({text})"
     return {'kind': 'diameter', 'view': view, 'value': float(value),
-            'text': text, 'angle': angle}
+            'text': text, 'angle': angle,
+            'datum': datum, 'roughness': roughness}
 
 
 def radius(view, value, text=None, angle=None):
@@ -128,7 +136,23 @@ def note(view, u, v, text, towards=(1.0, -1.0)):
     what the string says.
     """
     return {'kind': 'note', 'view': view, 'u': float(u), 'v': float(v),
-            'text': text, 'towards': towards}
+            'text': text, 'towards': towards, 'from_axis': False}
+
+
+def radial_note(view, radius_at, v, text, towards=(1.0, -1.0)):
+    """
+    A leader onto a rotational feature, with u measured from the AXIS
+    rather than from the edge of the view.
+
+    Which is the only way to point at something on a section. A section's
+    width is not a diameter you can compute: a sprocket cut through a
+    tooth gap is 76.1 across on an 83.7 part, so 'half the view width' is
+    not the centreline and a note placed that way lands in the wrong
+    place by three millimetres.
+    """
+    return {'kind': 'note', 'view': view, 'u': float(radius_at),
+            'v': float(v), 'text': text, 'towards': towards,
+            'from_axis': True}
 
 
 # --- callout text, formatted the way a drawing states it ---------------
@@ -357,6 +381,266 @@ def dimension_ball_bearing(values, fits=None):
                text=DIAMETER + format_value(bearing['outside'])),
         diameter('TopView', bearing['bore']),
     ])
+
+
+def _disc_stations(body_width, hub_diameter, hub_length):
+    """
+    A disc sitting on z=0 with its hub standing proud of the +Z face.
+
+    The layout every gear, sprocket and V-belt pulley in the catalog
+    uses: body 0..W, hub W..W+L.
+    """
+    stations = [(0.0, body_width)]
+    if hub_diameter > 0 and hub_length > 0:
+        stations.append((body_width, body_width + hub_length))
+    return stations
+
+
+def _disc_total(body_width, hub_diameter, hub_length):
+    if hub_diameter > 0 and hub_length > 0:
+        return body_width + hub_length
+    return body_width
+
+
+def _pulley_stations(values):
+    """
+    A timing pulley does NOT sit on z=0.
+
+    Its bottom flange is built at z = -flange_thickness, so the view's
+    minimum is one flange below the belt face. Measuring the belt width
+    from the minimum would state it a flange thickness out - 14 instead
+    of 15 on the shipped default. See lib_gears.create_timing_pulley.
+    """
+    base = _pulley_base(values)
+    belt = values['belt_width']
+    stations = [(base, base + belt)]
+    if values['hub_diameter'] > 0 and values['hub_length'] > 0:
+        stations.append((base + belt, base + belt + values['hub_length']))
+    return stations
+
+
+def _pulley_base(values):
+    style = str(values.get('flange_style', 'none')).strip().lower()
+    thickness = values.get('flange_thickness', 0.0) or 0.0
+    return thickness if style in ('both', 'one') else 0.0
+
+
+def _pulley_total(values):
+    base = _pulley_base(values)
+    belt = values['belt_width']
+    if values['hub_diameter'] > 0 and values['hub_length'] > 0:
+        return base + belt + values['hub_length']
+    style = str(values.get('flange_style', 'none')).strip().lower()
+    top = values.get('flange_thickness', 0.0) if style == 'both' else 0.0
+    return base + belt + (top or 0.0)
+
+
+def _rotational_body(outside, stations, total, hub_diameter,
+                     bore, bore_fit='H7', keyway_width=0.0, keyway_depth=0.0,
+                     outside_text=None, roughness=None):
+    """
+    The scheme every gear, sprocket and pulley in the catalog shares.
+
+    They differ in what their teeth are and in nothing else that a
+    drawing states: each is a disc of some outside diameter and width,
+    with an optional hub standing proud of one face, bored and keyed.
+
+    What is NOT here is deliberate. Module, tooth count, pitch and root
+    diameters, pressure angle, helix angle and profile shift are cutting
+    data, not dimensions - you cannot put an arrow on "module 2" - and
+    they belong in the table these parts already carry. The drawing
+    states what a machinist turns and bores; the table states what the
+    hobber needs.
+
+    The bore is the datum. It is the surface the part is located on, so
+    it is what the runout is called against, and lettering it here is
+    what stops that runout referring to a datum the sheet never defines.
+
+    'stations' are (start, end) pairs along the axis as offsets from the
+    view's own minimum, and 'total' is the whole projected length. They
+    are passed in rather than derived from a width and a hub because the
+    parts do not all start at zero: a timing pulley's bottom flange sits
+    a millimetre BELOW the belt face, so measuring its belt width from
+    the view minimum would state it one flange thickness out.
+    """
+    scheme = [linear('FrontView', 'v', start, end) for start, end in stations]
+
+    spanned = stations[-1][1] - stations[0][0] if stations else 0.0
+    if len(stations) > 1 or abs(total - spanned) > 1e-6:
+        scheme.append(linear('FrontView', 'v', 0.0, total, edge='right'))
+
+    scheme.append(diameter('TopView', outside, text=outside_text))
+    scheme.append(diameter('TopView', bore, fit=bore_fit, datum='A',
+                           roughness=roughness))
+
+    # The hub goes on the SECTION, not on the axial view. The axial view
+    # looks at the face the hub is not on, so the hub circle is a hidden
+    # edge there and cannot be dimensioned - measured: no gear, pulley or
+    # sprocket has its hub diameter among the visible circles. On the
+    # section it is a plain silhouette, which is where a gear drawing
+    # states it anyway.
+    if hub_diameter > 0 and len(stations) > 1:
+        hub_start, hub_end = stations[-1]
+        scheme.append(radial_note(
+            'FrontView', hub_diameter / 2.0, (hub_start + hub_end) / 2.0,
+            DIAMETER + format_value(hub_diameter),
+            towards=(1.0, -1.0)))
+
+    # No keyway callout here. standards.keyway_rows already puts one in
+    # the cutting-data table of every one of these parts that has a
+    # table, and states it BETTER: the width with its P9 or Js9 class,
+    # and bore + t2 rather than t2 alone, because t2 measured from the
+    # bore wall is not something anybody can gauge on a finished part.
+    # A leader repeating it in a second, weaker form is how a drawing
+    # ends up contradicting itself.
+    return scheme
+
+
+def dimension_spur_gear(values, fits=None):
+    """A spur gear: tip diameter, face width, hub, bore. Rest is the table."""
+    import standards
+
+    geometry = standards.gear_geometry(
+        values['module'], int(values['num_teeth']),
+        values['pressure_angle'], values['profile_shift'])
+    return validate(_rotational_body(
+        outside=2.0 * geometry['tip_radius'],
+        stations=_disc_stations(values['face_width'],
+                                values['hub_diameter'],
+                                values['hub_length']),
+        total=_disc_total(values['face_width'], values['hub_diameter'],
+                          values['hub_length']),
+        hub_diameter=values['hub_diameter'],
+        bore=values['bore_diameter'],
+        bore_fit=(fits or {}).get('bore_diameter', 'H7'),
+        keyway_width=values.get('keyway_width', 0.0),
+        keyway_depth=values.get('keyway_depth', 0.0),
+        roughness=standards.roughness('bore')))
+
+
+def dimension_helical_gear(values, fits=None):
+    """
+    As the spur gear. The helix angle and hand are cutting data and stay
+    in the table - a helix angle is not a distance and has no arrow.
+    """
+    import standards
+
+    geometry = standards.helical_gear_geometry(
+        values['normal_module'], int(values['num_teeth']),
+        values['helix_angle'], values['pressure_angle'],
+        values['profile_shift'])
+    return validate(_rotational_body(
+        outside=2.0 * geometry['tip_radius'],
+        stations=_disc_stations(values['face_width'],
+                                values['hub_diameter'],
+                                values['hub_length']),
+        total=_disc_total(values['face_width'], values['hub_diameter'],
+                          values['hub_length']),
+        hub_diameter=values['hub_diameter'],
+        bore=values['bore_diameter'],
+        bore_fit=(fits or {}).get('bore_diameter', 'H7'),
+        keyway_width=values.get('keyway_width', 0.0),
+        keyway_depth=values.get('keyway_depth', 0.0),
+        roughness=standards.roughness('bore')))
+
+
+def dimension_timing_pulley(values, fits=None):
+    """
+    A timing pulley is dimensioned over its FLANGES, because that is the
+    silhouette a caliper meets. The toothed outside diameter is smaller
+    and is in the table with the pitch diameter and the PLD.
+    """
+    import standards
+
+    groove = standards.pulley_groove(str(values['profile']).strip(),
+                                     int(values['teeth']))
+    flanged = values.get('flange_diameter', 0.0) or groove['outside_diameter']
+    return validate(_rotational_body(
+        outside=flanged,
+        stations=_pulley_stations(values),
+        total=_pulley_total(values),
+        hub_diameter=values['hub_diameter'],
+        bore=values['bore_diameter'],
+        bore_fit=(fits or {}).get('bore_diameter', 'H7'),
+        keyway_width=values.get('keyway_width', 0.0),
+        keyway_depth=values.get('keyway_depth', 0.0),
+        roughness=standards.roughness('bore')))
+
+
+def dimension_sprocket(values, fits=None):
+    """
+    A sprocket. Its tip diameter is stated for reference only - ISO 606
+    fixes it from the chain and the tooth count, so it is a consequence
+    of the cutting data rather than something a machinist works to.
+    """
+    import standards
+
+    geometry = standards.sprocket_geometry(str(values['chain']).strip(),
+                                           int(values['teeth']))
+    outside = 2.0 * geometry['outside_radius']
+
+    # Duplex is two plates a transverse pitch apart, not two plates
+    # touching - see lib_sprockets.create_sprocket.
+    width = geometry['tooth_width']
+    if int(values['strands']) == 2:
+        width = geometry['transverse_pitch'] + geometry['tooth_width']
+
+    return validate(_rotational_body(
+        outside=outside,
+        stations=_disc_stations(width, values['hub_diameter'],
+                                values['hub_length']),
+        total=_disc_total(width, values['hub_diameter'],
+                          values['hub_length']),
+        hub_diameter=values['hub_diameter'],
+        bore=values['bore_diameter'],
+        bore_fit=(fits or {}).get('bore_diameter', 'H7'),
+        keyway_width=values.get('keyway_width', 0.0),
+        keyway_depth=values.get('keyway_depth', 0.0),
+        outside_text=f"({DIAMETER}{format_value(outside)})",
+        roughness=standards.roughness('bore')))
+
+
+def dimension_v_belt_pulley(values, fits=None):
+    """
+    A V-belt pulley states its groove as well as its body: the angle and
+    the depth are what decide whether the belt seats on its flanks or
+    bottoms out, and there is no table on this part to put them in.
+    """
+    import standards
+
+    fits = fits or {}
+    scheme = _rotational_body(
+        outside=values['d_out'],
+        stations=_disc_stations(values['w_pulley'], values['d_hub'],
+                                values['l_hub']),
+        total=_disc_total(values['w_pulley'], values['d_hub'],
+                          values['l_hub']),
+        hub_diameter=values['d_hub'],
+        bore=values['d_bore'],
+        bore_fit=fits.get('d_bore', 'H7'),
+        keyway_width=values['key_w'],
+        keyway_depth=values['key_h'],
+        roughness=standards.roughness('bore'))
+
+    scheme.append(radial_note(
+        'FrontView', values['d_out'] / 2.0, values['w_pulley'] / 2.0,
+        text=(f"V-GROOVE {format_value(values['v_angle'])}° × "
+              f"{format_value(values['v_depth'])} DEEP"),
+        towards=(1.0, -1.0)))
+
+    # The one keyed part in the catalog with no cutting-data table, so
+    # its keyway has nowhere else to be stated. Same convention
+    # standards.keyway_rows uses: the width with its class, and the
+    # distance over the bore, which is what a slip gauge can reach.
+    width, depth = values['key_w'], values['key_h']
+    if width > 0 and depth > 0:
+        fit = 'P9' if width <= 6.0 else 'Js9'
+        scheme.append(radial_note(
+            'TopView', 0.0, values['d_out'] / 2.0 + values['d_bore'] / 2.0,
+            text=(f"KEYWAY {format_value(width)} {fit}, "
+                  f"{format_value(values['d_bore'] + depth)} OVER BORE"),
+            towards=(1.0, -1.0)))
+    return validate(scheme)
 
 
 def diameter_note_for_groove(groove, axis_u, centre):
