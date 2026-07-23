@@ -1492,9 +1492,26 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
         # Clear of whatever the bottom edge is already carrying. The
         # floor reproduces the fixed 11.5 this used to sit at, back when
         # the bottom edge could only ever hold one dimension.
-        pieces.append(_dim_text(middle_x,
-                                bottom + max(stack.reach('bottom') + 3.0, 11.5),
-                                'ŘEZ A-A / SECTION A-A', anchor='middle'))
+        #
+        # stack.reach counts dimension LINES, but a datum triangle on the
+        # innermost bore dimension hangs its lettered box about ten
+        # millimetres below that line - well past the reach - and the
+        # centred caption is wide enough to sit right under it. So the
+        # caption also has to clear the datum box, or the 'A' and the
+        # 'SECTION A-A' overprint. Measured on the gear before this: 1 mm
+        # apart.
+        has_bottom_datum = bool(scheme) and any(
+            item['kind'] == 'linear' and item.get('from_axis')
+            and item['view'] == name
+            and item.get('edge', 'bottom') == 'bottom'
+            and item.get('datum')
+            for item in scheme)
+        datum_clearance = (DIM_FIRST + 10.1 + DIM_TEXT_SIZE + 1.5
+                           if has_bottom_datum else 0.0)
+        pieces.append(_dim_text(
+            middle_x,
+            bottom + max(stack.reach('bottom') + 3.0, datum_clearance, 11.5),
+            'ŘEZ A-A / SECTION A-A', anchor='middle'))
     if sectioned and name == 'TopView':
         span = max(half_w, half_h) * 1.15
         pieces.append(

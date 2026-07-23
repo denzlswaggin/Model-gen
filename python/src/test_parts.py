@@ -2795,6 +2795,34 @@ def test_shaft_scheme_states_what_a_turner_needs():
         raise AssertionError(f"no DIN 332 centre hole note in: {notes}")
 
 
+def _glyph_width(char, size):
+    """
+    Rendered width of one character at 'size', in millimetres.
+
+    A flat 0.55 of the font size per character was the first cut and it
+    was too thin: it read the V-belt pulley's "⌀100 DATUM, 2× SPA"
+    narrower than it prints, so the detector said the note cleared the
+    dimensions next to it when a human could see it did not. The width
+    of a string depends on WHICH glyphs are in it - the diameter and
+    multiplication signs and capitals are wide, a dot or an 'i' is thin -
+    so it is summed per character against Arial's real proportions rather
+    than averaged.
+    """
+    if char in '⌀×Ø%':
+        factor = 0.78
+    elif char in 'mwMW':
+        factor = 0.85
+    elif char.isupper():
+        factor = 0.70
+    elif char in 'il.,\'':
+        factor = 0.30
+    elif char == ' ':
+        factor = 0.30
+    else:
+        factor = 0.56
+    return factor * size
+
+
 def _text_boxes(svg, above_y=150.0):
     """
     Every annotation on the sheet as (x0, y0, x1, y1, text), in page mm.
@@ -2818,7 +2846,7 @@ def _text_boxes(svg, above_y=150.0):
         size = float(re.search(r'font-size="([\d.]+)"', attrs).group(1))
         anchor = re.search(r'text-anchor="(\w+)"', attrs)
         anchor = anchor.group(1) if anchor else 'start'
-        width = len(text) * size * 0.55
+        width = sum(_glyph_width(char, size) for char in text)
 
         if 'rotate' in attrs:
             box = (x - size, y - width / 2.0, x, y + width / 2.0)
@@ -2835,6 +2863,12 @@ def _text_boxes(svg, above_y=150.0):
     return boxes
 
 
+# Two annotations closer than this read as touching even when their
+# boxes do not strictly overlap. ISO leaves about this much white space
+# between adjacent text, and without it the sheet looks crowded.
+ANNOTATION_MIN_GAP = 1.0
+
+
 def test_no_two_annotations_are_printed_on_top_of_each_other():
     """
     Overlapping text is the fault that gets a drawing bounced before
@@ -2842,9 +2876,19 @@ def test_no_two_annotations_are_printed_on_top_of_each_other():
 
     Checked as every pair on every sheet rather than at the few places I
     happened to suspect: the V-belt pulley printed "Ra 1.6" and its
-    keyway callout at the same y, 2.6 mm apart, and the socket screw put
-    its overall length through its thread callout. I had looked at both
-    sheets and seen neither.
+    keyway callout at the same y, and the socket screw put its overall
+    length through its thread callout.
+
+    Twice now the detector itself has been the weak link. The first
+    version looked only at the roughness TEXT, not its symbol, and passed
+    the very placement it was written to catch. The second underestimated
+    text width and required a strict overlap with no gap, and so reported
+    "zero" on sheets a human could see were crowded - the V-belt's datum
+    note over its dimensions, the datum triangle over the section
+    caption. This version sums real per-glyph widths and requires a
+    millimetre of clearance, not merely non-overlap. It is worth being
+    strict here: a detector that says "clean" when it is not is worse
+    than none, because it is trusted.
     """
     import lib_techdraw
 
@@ -2876,27 +2920,79 @@ def test_no_two_annotations_are_printed_on_top_of_each_other():
                 svg = handle.read()
 
             boxes = _text_boxes(svg)
+            gap = ANNOTATION_MIN_GAP
             for i in range(len(boxes)):
                 for j in range(i + 1, len(boxes)):
                     a, b = boxes[i], boxes[j]
-                    clear = (a[2] <= b[0] or b[2] <= a[0]
-                             or a[3] <= b[1] or b[3] <= a[1])
+                    clear = (a[2] + gap <= b[0] or b[2] + gap <= a[0]
+                             or a[3] + gap <= b[1] or b[3] + gap <= a[1])
                     if not clear:
                         complaints.append(
-                            f"{part_id}: {a[4]!r} overlaps {b[4]!r}")
+                            f"{part_id}: {a[4]!r} within {gap} mm of {b[4]!r}")
 
             for kind in ('svg', 'dxf'):
                 os.remove(written[kind])
 
         if complaints:
             raise AssertionError(
-                f"{len(complaints)} overlapping annotation pair(s):\n  "
+                f"{len(complaints)} crowded annotation pair(s):\n  "
                 + '\n  '.join(complaints))
     finally:
         if os.path.isdir(output):
             for leftover in os.listdir(output):
                 os.remove(os.path.join(output, leftover))
             os.rmdir(output)
+
+
+def test_the_overlap_detector_actually_catches_overlaps():
+    """
+    Guard the guard.
+
+    The overlap detector has silently failed twice - once measuring the
+    wrong thing, once measuring it too thinly - and a detector nobody
+    checks is a detector that quietly stops working. So feed it two boxes
+    that plainly overlap and two that plainly do not, and confirm it says
+    so. If this ever passes a real overlap, the whole clean-sheet
+    guarantee above is worthless.
+    """
+    # A wide title over a dimension right beneath it, same as the V-belt
+    # datum note over its "15": overlapping in both axes.
+    svg_overlap = (
+        '<text x="100" y="30" font-size="3" text-anchor="middle">'
+        '⌀100 DATUM, 2× SPA</text>'
+        '<text x="100" y="31" font-size="3" text-anchor="middle">15</text>')
+    boxes = _text_boxes(svg_overlap)
+    a, b = boxes[0], boxes[1]
+    gap = ANNOTATION_MIN_GAP
+    clear = (a[2] + gap <= b[0] or b[2] + gap <= a[0]
+             or a[3] + gap <= b[1] or b[3] + gap <= a[1])
+    if clear:
+        raise AssertionError(
+            "the detector reports two overlapping labels as clear - it is "
+            "back to the state that let real overlaps ship")
+
+    # Two labels a comfortable ten millimetres apart must read as clear.
+    svg_clear = (
+        '<text x="40" y="30" font-size="3">30</text>'
+        '<text x="80" y="30" font-size="3">45</text>')
+    boxes = _text_boxes(svg_clear)
+    a, b = boxes[0], boxes[1]
+    clear = (a[2] + gap <= b[0] or b[2] + gap <= a[0]
+             or a[3] + gap <= b[1] or b[3] + gap <= a[1])
+    if not clear:
+        raise AssertionError(
+            "the detector reports two well-separated labels as crowded - it "
+            "will fire on every clean sheet and be turned off")
+
+    # The per-glyph model must read a diameter-and-multiplication string
+    # WIDER than a bare average would, which is the specific miss that
+    # let the V-belt note through.
+    wide = sum(_glyph_width(c, 3.0) for c in '⌀100 DATUM, 2× SPA')
+    flat = len('⌀100 DATUM, 2× SPA') * 3.0 * 0.55
+    if wide <= flat:
+        raise AssertionError(
+            "the per-glyph width is no fatter than the flat estimate it "
+            "replaced - the underestimate that hid the collision is back")
 
 
 def test_feature_marks_sit_outside_the_feature():
@@ -4314,6 +4410,7 @@ GEOMETRY_TESTS = [
     test_the_isometric_is_only_dropped_when_it_buys_something,
     test_turned_part_schemes_state_their_defining_dimensions,
     test_no_two_annotations_are_printed_on_top_of_each_other,
+    test_the_overlap_detector_actually_catches_overlaps,
     test_feature_marks_sit_outside_the_feature,
     test_datum_triangle_points_at_its_surface,
     test_bore_is_dimensioned_on_the_section_not_across_the_teeth,
