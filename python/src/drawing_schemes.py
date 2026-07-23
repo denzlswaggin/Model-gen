@@ -643,6 +643,110 @@ def dimension_v_belt_pulley(values, fits=None):
     return validate(scheme)
 
 
+def dimension_hex_bolt(values, fits=None):
+    """
+    An ISO 4014 hex bolt.
+
+    The length that matters is UNDER THE HEAD - that is what a bolt is
+    ordered by and what decides whether it reaches - so the head height
+    and the shank are dimensioned separately rather than as one overall.
+
+    Its thread has to be a leader on the side view. The axial view looks
+    at the bearing face of the head, so the shank is directly behind the
+    hexagon and is a hidden edge there: measured, the hex bolt had no
+    dimensionable circle on that view at all, which is why the sheet had
+    none.
+    """
+    import standards
+
+    thread = standards.metric_thread(str(values['thread_size']).strip())
+    head = thread['head_height']
+    length = values['bolt_length']
+    total = head + length
+
+    return validate([
+        linear('FrontView', 'v', 0.0, head),
+        linear('FrontView', 'v', head, total),
+        linear('FrontView', 'v', 0.0, total, edge='right'),
+        radial_note('FrontView', thread['diameter'] / 2.0,
+                    head + length / 2.0,
+                    thread_callout(f"M{thread['diameter']:g}×"
+                                   f"{format_value(thread['pitch'])}")),
+        # Across flats is the spanner size, so it is stated on the view
+        # that actually shows the flats - and it is the whole height of
+        # that view, the hexagon being built with its flats normal to Y.
+        linear('TopView', 'v', 0.0, thread['across_flats'],
+               text=f"{format_value(thread['across_flats'])} A/F"),
+    ])
+
+
+def dimension_socket_screw(values, fits=None):
+    """
+    A DIN 912 socket head cap screw.
+
+    Unlike the hex bolt, both its circles are on the axial view: the head
+    is the larger diameter and stands clear of the shank in silhouette
+    even though it is behind it. The socket is not - it is machined into
+    the far face - so the key size is a note.
+    """
+    import standards
+
+    screw = standards.socket_head_screw(str(values['thread_size']).strip())
+    head = screw['head_height']
+    length = values['screw_length']
+    total = head + length
+
+    return validate([
+        linear('FrontView', 'v', 0.0, length),
+        linear('FrontView', 'v', length, total),
+        linear('FrontView', 'v', 0.0, total, edge='right'),
+        diameter('TopView', screw['head_diameter']),
+        radial_note('FrontView', screw['diameter'] / 2.0, length / 2.0,
+                    thread_callout(f"M{screw['diameter']:g}×"
+                                   f"{format_value(screw['pitch'])}")),
+        radial_note('FrontView', 0.0, length + head / 2.0,
+                    f"HEX SOCKET {format_value(screw['socket_across_flats'])}"
+                    f" A/F",
+                    towards=(-1.0, -1.0)),
+    ])
+
+
+def dimension_precision_shoulder_screw(values, fits=None):
+    """
+    An ISO 7379 shoulder screw.
+
+    The shoulder is the reason the part exists - it is the ground
+    bearing surface a lever or roller turns on - so its diameter and its
+    length are the two dimensions that matter, and they are stated
+    before anything about the head.
+
+    The thread designation is NOT here: the catalog already carries a
+    thread_note of 'M{d} - 6g', which is printed on the sheet with its
+    tolerance class. Stating it a second time without the class would be
+    the weaker of two contradictory callouts.
+
+    z=0 is the underside of the head, so the part runs from -l-b up to
+    +k and the view's bottom is the thread end.
+    """
+    fits = fits or {}
+    thread_length = values['b']
+    shoulder = values['l']
+    head = values['k']
+    total = thread_length + shoulder + head
+
+    return validate([
+        linear('FrontView', 'v', 0.0, thread_length),
+        linear('FrontView', 'v', thread_length, thread_length + shoulder),
+        linear('FrontView', 'v', thread_length + shoulder, total),
+        linear('FrontView', 'v', 0.0, total, edge='right'),
+        diameter('TopView', values['ds'], fit=fits.get('ds')),
+        diameter('TopView', values['dk']),
+        radial_note('FrontView', 0.0, total - head / 2.0,
+                    f"HEX SOCKET {format_value(values['s'])} A/F",
+                    towards=(-1.0, -1.0)),
+    ])
+
+
 def diameter_note_for_groove(groove, axis_u, centre):
     """The DIN 471 groove callout - its diameter and width in one note."""
     return note('FrontView',

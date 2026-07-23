@@ -109,6 +109,7 @@ CATALOG = {
         'label': 'Hex Bolt',
         'category': 'Fasteners',
         'factory': 'lib_fasteners:create_hex_bolt',
+        'dimensions': 'drawing_schemes:dimension_hex_bolt',
         'sharp': True,
         'drawing': True,
         'params': [
@@ -120,6 +121,7 @@ CATALOG = {
         'label': 'Socket Head Cap Screw (DIN 912)',
         'category': 'Fasteners',
         'factory': 'lib_fasteners:create_socket_head_screw',
+        'dimensions': 'drawing_schemes:dimension_socket_screw',
         'sharp': True,
         'drawing': True,
         'params': [
@@ -131,6 +133,7 @@ CATALOG = {
         'label': 'Precision Shoulder Screw (ISO 7379)',
         'category': 'Fasteners',
         'factory': 'lib_fasteners:create_precision_shoulder_screw',
+        'dimensions': 'drawing_schemes:dimension_precision_shoulder_screw',
         'sharp': True,
         'drawing': True,
         'thread_note': 'M{d:g} - 6g',

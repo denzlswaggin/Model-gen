@@ -3,26 +3,16 @@ import Part
 import math
 
 import lib_common
+import standards
 from core_tools import EPS
 
-# Metric thread database
-METRIC_THREADS = {
-    'M4': (4.0, 0.7, 7.0, 2.8),
-    'M5': (5.0, 0.8, 8.0, 3.5),
-    'M6': (6.0, 1.0, 10.0, 4.0),
-    'M8': (8.0, 1.25, 13.0, 5.3),
-    'M10': (10.0, 1.5, 16.0, 6.4)
-}
-
-# DIN 912 socket head cap screw dimensions (approximate standard values):
-# thread_size -> (thread_diameter, head_diameter, head_height, hex_socket_across_flats)
-SOCKET_HEAD_SCREWS = {
-    'M4': (4.0, 7.0, 4.0, 3.0),
-    'M5': (5.0, 8.5, 5.0, 4.0),
-    'M6': (6.0, 10.0, 6.0, 5.0),
-    'M8': (8.0, 13.0, 8.0, 6.0),
-    'M10': (10.0, 16.0, 10.0, 8.0)
-}
+# Both dimension tables used to be duplicated here. They live in
+# standards.py now - it is the FreeCAD-free module, which is the only
+# place LabVIEW's interpreter and the drawing schemes can read them
+# from. Verified identical for every size they had in common before the
+# move.
+METRIC_THREADS = standards.METRIC_THREADS
+SOCKET_HEAD_SCREWS = standards.SOCKET_HEAD_SCREWS
 
 # Disc thickness of the flanged shaft's base. Not a standard dimension -
 # the part predates the catalog and never exposed it as a parameter.

@@ -75,6 +75,41 @@ def metric_thread(size):
 
 
 # --------------------------------------------------------------------------
+# DIN 912 - socket head cap screws
+#
+# Lived in lib_fasteners, which imports FreeCAD, so nothing running in
+# LabVIEW's interpreter could read it - including the drawing schemes.
+# It is a dimension table, so it belongs here with the rest of them.
+# --------------------------------------------------------------------------
+# size -> (thread diameter, head diameter, head height, socket across flats)
+SOCKET_HEAD_SCREWS = {
+    'M4': (4.0, 7.0, 4.0, 3.0),
+    'M5': (5.0, 8.5, 5.0, 4.0),
+    'M6': (6.0, 10.0, 6.0, 5.0),
+    'M8': (8.0, 13.0, 8.0, 6.0),
+    'M10': (10.0, 16.0, 10.0, 8.0),
+}
+
+
+def socket_head_screw(size):
+    """DIN 912 socket head cap screw dimensions for a coarse metric size."""
+    try:
+        d, head_diameter, head_height, socket = SOCKET_HEAD_SCREWS[size]
+    except KeyError:
+        raise ValueError(
+            f"Unknown socket head screw size {size!r}. "
+            f"Known: {', '.join(sorted(SOCKET_HEAD_SCREWS))}"
+        )
+    return {
+        'diameter': d,
+        'head_diameter': head_diameter,
+        'head_height': head_height,
+        'socket_across_flats': socket,
+        'pitch': metric_thread(size)['pitch'],
+    }
+
+
+# --------------------------------------------------------------------------
 # DIN 6885-1 - parallel keys and their keyways
 #   (shaft diameter upper bound, key width b, key height h,
 #    shaft keyway depth t1, hub keyway depth t2)

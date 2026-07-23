@@ -128,7 +128,7 @@ rules discovered during development:
 "C:\Program Files\FreeCAD 1.1\bin\python.exe" python\src\test_parts.py
 ```
 
-96 checks, no pytest and no test dependency. Run the same file under plain CPython to verify the
+98 checks, no pytest and no test dependency. Run the same file under plain CPython to verify the
 FreeCAD-free half still loads. Exits non-zero on failure.
 
 ## 5. Current Goal

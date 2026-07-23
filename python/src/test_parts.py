@@ -2621,6 +2621,105 @@ def test_shaft_scheme_states_what_a_turner_needs():
         raise AssertionError(f"no DIN 332 centre hole note in: {notes}")
 
 
+def test_dimension_tables_have_exactly_one_home():
+    """
+    lib_fasteners used to keep its own copy of the metric thread table
+    and the DIN 912 table.
+
+    Two copies of a dimension table is one copy too many, and the second
+    one was in a module that imports FreeCAD - so nothing running in
+    LabVIEW's interpreter could read it, the drawing schemes included.
+    They are the same objects now, which is what stops them drifting.
+    """
+    import lib_fasteners
+    import standards
+
+    if lib_fasteners.METRIC_THREADS is not standards.METRIC_THREADS:
+        raise AssertionError(
+            "lib_fasteners has its own METRIC_THREADS again - two copies "
+            "of a dimension table will disagree eventually")
+    if lib_fasteners.SOCKET_HEAD_SCREWS is not standards.SOCKET_HEAD_SCREWS:
+        raise AssertionError(
+            "lib_fasteners has its own SOCKET_HEAD_SCREWS again")
+
+    # And the accessor agrees with the raw table it wraps.
+    screw = standards.socket_head_screw('M8')
+    raw = standards.SOCKET_HEAD_SCREWS['M8']
+    if (screw['diameter'], screw['head_diameter'], screw['head_height'],
+            screw['socket_across_flats']) != raw:
+        raise AssertionError(
+            f"socket_head_screw('M8') disagrees with the table: "
+            f"{screw} against {raw}")
+
+
+def test_fastener_schemes_state_what_a_bolt_is_ordered_by():
+    """
+    A fastener is ordered by its thread and its length under the head, so
+    those are what its drawing has to carry - plus the spanner or key
+    size, which is the other thing somebody needs before they can fit it.
+    """
+    import drawing_schemes as ds
+    import parts_catalog
+    import standards
+
+    def scheme_for(part_id):
+        spec = parts_catalog.get_part(part_id)
+        _a, _k, values = parts_catalog.resolve_args(
+            spec, [str(p['default']) for p in spec['params']])
+        hook = parts_catalog.load_hook(spec['dimensions'])
+        return hook(values, spec.get('fits')), values, spec
+
+    # Hex bolt: length under the head is a dimension of its own, not
+    # something read off an overall minus a head height.
+    scheme, values, _spec = scheme_for('hex_bolt')
+    thread = standards.metric_thread(values['thread_size'])
+    texts = [item['text'] for item in scheme]
+    if ds.format_value(values['bolt_length']) not in texts:
+        raise AssertionError(
+            f"hex bolt does not state its length under the head: {texts}")
+    if f"{ds.format_value(thread['across_flats'])} A/F" not in texts:
+        raise AssertionError(f"hex bolt does not state its A/F: {texts}")
+    if not any(t.startswith('M') and '×' in t for t in texts):
+        raise AssertionError(f"hex bolt has no thread callout: {texts}")
+
+    # The chain has to add up on all three.
+    for part_id in ('hex_bolt', 'socket_screw', 'precision_shoulder_screw'):
+        scheme, values, _spec = scheme_for(part_id)
+        # FrontView only: the axial chain lives there. The hex bolt also
+        # puts its across-flats up the left of the AXIAL view, and
+        # sweeping that into the chain made it add up to 48.3 on a
+        # 35.3 mm bolt.
+        chain = [i for i in scheme if i['kind'] == 'linear'
+                 and i['view'] == 'FrontView'
+                 and i['edge'] == 'left' and i['axis'] == 'v']
+        overall = [i for i in scheme if i['kind'] == 'linear'
+                   and i['view'] == 'FrontView'
+                   and i['edge'] == 'right' and i['axis'] == 'v']
+        if not overall:
+            raise AssertionError(f"{part_id} states no overall length")
+        walked = sum(i['end'] - i['start'] for i in chain)
+        stated = overall[0]['end'] - overall[0]['start']
+        if abs(walked - stated) > 1e-9:
+            raise AssertionError(
+                f"{part_id}: chain adds up to {walked} but the overall "
+                f"says {stated}")
+
+    # The shoulder screw leaves its thread designation to the catalog's
+    # thread_note, which carries the 6g class. Restating it bare would be
+    # the weaker of two callouts for the same feature.
+    scheme, values, spec = scheme_for('precision_shoulder_screw')
+    texts = [item['text'] for item in scheme]
+    if spec.get('thread_note') and any(
+            t.startswith('M') and '×' in t for t in texts):
+        raise AssertionError(
+            f"shoulder screw repeats its thread callout without the class "
+            f"that thread_note already gives: {texts}")
+    # But it must state the shoulder, which is the point of the part.
+    if f"⌀{ds.format_value(values['ds'])}" not in texts:
+        raise AssertionError(
+            f"shoulder screw does not dimension its shoulder: {texts}")
+
+
 def test_runout_always_has_a_datum_to_point_at():
     """
     Every part declaring a runout must letter the feature it is called
@@ -3241,6 +3340,7 @@ CATALOG_TESTS = [
     test_scheme_descriptors_validate,
     test_dimension_values_keep_their_decimals,
     test_shaft_scheme_states_what_a_turner_needs,
+    test_fastener_schemes_state_what_a_bolt_is_ordered_by,
     test_runout_always_has_a_datum_to_point_at,
     test_transmission_schemes_leave_cutting_data_to_the_table,
     test_scheme_depth_drives_the_margin,
@@ -3286,6 +3386,7 @@ GEOMETRY_TESTS = [
     test_dense_layout_trades_the_isometric_for_room,
     test_the_isometric_is_only_dropped_when_it_buys_something,
     test_turned_part_schemes_state_their_defining_dimensions,
+    test_dimension_tables_have_exactly_one_home,
     test_drawings_never_import_the_gui,
     test_drawing_writes_svg_and_dxf,
     test_drawing_views_stay_inside_their_cells,
