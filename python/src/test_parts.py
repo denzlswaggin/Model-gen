@@ -2669,6 +2669,149 @@ def test_shaft_scheme_states_what_a_turner_needs():
         raise AssertionError(f"no DIN 332 centre hole note in: {notes}")
 
 
+def test_the_front_view_is_not_mirrored():
+    """
+    The front view must put model +Z up the page and +X to the right.
+
+    It did neither: the direction was (0,-1,0), which measures out as +X
+    right and +Z DOWN - not either of the two views a viewer can
+    physically stand in, but a mirror image. Every unsectioned part came
+    out upside down. A pillow block stood on its bearing boss with its
+    mounting foot in the air, and a flanged shaft's 2 mm flange
+    dimension pointed at the far end of the shaft: right number, wrong
+    feature.
+
+    Deliberately asymmetric in BOTH axes, because that is exactly what
+    the earlier checks lacked. The axis probe used a box and the
+    placement probe used the catalog shaft, whose steps are 30/45/30 -
+    neither can tell one end of a part from the other, so both were
+    perfectly happy with a mirrored view.
+    """
+    import lib_techdraw
+
+    # Fat at LOW z and LOW x, thin at HIGH z. One fused solid.
+    fat = Part.makeCylinder(20, 10)
+    thin = Part.makeCylinder(4, 90, FreeCAD.Vector(0, 0, 10))
+    shape = fat.fuse(thin).removeSplitter()
+    if shape.ShapeType == 'Compound':
+        shape = shape.Solids[0]
+
+    doc = FreeCAD.newDocument('mirror_check')
+    try:
+        obj = doc.addObject('Part::Feature', 'P')
+        obj.Shape = shape
+        doc.recompute()
+        template = lib_techdraw._default_template()
+        tpl = doc.addObject('TechDraw::DrawSVGTemplate', 'T')
+        tpl.Template = template.replace(os.sep, '/')
+        page = doc.addObject('TechDraw::DrawPage', 'Pg')
+        page.Template = tpl
+
+        # The same direction create_drawing uses for its front view.
+        front = None
+        for name, direction in (('FrontView', FreeCAD.Vector(0, 1, 0)),):
+            front = doc.addObject('TechDraw::DrawViewPart', name)
+            front.Source = [obj]
+            front.Direction = direction
+            page.addView(front)
+        doc.recompute()
+
+        boxes = [edge.BoundBox for edge in front.getVisibleEdges()]
+        if not boxes:
+            raise AssertionError("the probe shape projected no edges")
+
+        # The 40 mm disc sits at z = 0..10; the 8 mm rod above it.
+        disc_v = [(b.YMin + b.YMax) / 2.0 for b in boxes if b.XLength > 30]
+        rod_v = [(b.YMin + b.YMax) / 2.0 for b in boxes if 7 < b.XLength < 9]
+        if not disc_v or not rod_v:
+            raise AssertionError(
+                "could not tell the disc from the rod in the projection")
+
+        if sum(disc_v) / len(disc_v) >= sum(rod_v) / len(rod_v):
+            raise AssertionError(
+                "the z=0 end projects ABOVE the z=100 end - the front view "
+                "is mirrored, and every unsectioned part will be drawn "
+                "upside down with its dimensions on the wrong features")
+    finally:
+        FreeCAD.closeDocument(doc.Name)
+
+    # And the direction create_drawing actually ships must be that one.
+    import inspect
+    source = inspect.getsource(lib_techdraw.create_drawing)
+    if "('FrontView', FreeCAD.Vector(0, 1, 0))" not in source:
+        raise AssertionError(
+            "create_drawing no longer uses the front view direction this "
+            "test verified")
+
+
+def test_a_part_is_drawn_the_way_up_it_is_built():
+    """
+    An asymmetric catalog part must render with its z=0 end at the
+    bottom of the front view.
+
+    Checked on the real sheet rather than on a probe shape, because the
+    fault only showed up once a part with a distinguishable top and
+    bottom was drawn - and the catalog has several.
+    """
+    import lib_techdraw
+    import re
+
+    output = os.path.join(_HERE, '_test_upright')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        # part -> (model z where it is WIDE, total model height)
+        cases = {
+            'flanged_shaft': (1.0, 62.0),     # 40 dia flange at z=0..2
+            'pillow_block': (7.5, 87.0),      # 130 long foot at z=0..15
+        }
+        for part_id, (wide_z, total) in cases.items():
+            spec = parts_catalog.get_part(part_id)
+            args, kwargs, values = parts_catalog.resolve_args(
+                spec, [str(p['default']) for p in spec['params']])
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            dimensions = spec.get('dimensions')
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output,
+                fits=spec.get('fits'),
+                section=spec.get('section', False),
+                scheme=(parts_catalog.load_hook(dimensions)(
+                            values, spec.get('fits'))
+                        if dimensions else None))
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                svg = handle.read()
+
+            group = re.search(
+                r'<g transform="translate\(([\d.-]+),([\d.-]+)\) '
+                r'scale\(([\d.-]+),(-[\d.-]+)\)">(.*?)</g>\s*<g>', svg, re.S)
+            tx, ty, sx, sy = (float(v) for v in group.groups()[:4])
+            points = [(tx + sx * float(a), ty + sy * float(b)) for a, b in
+                      re.findall(r'[ML] ?(-?[\d.]+),(-?[\d.]+)', group.group(5))]
+            if not points:
+                raise AssertionError(f"{part_id}: no geometry in the front view")
+
+            ys = [p[1] for p in points]
+            top, bottom = min(ys), max(ys)
+
+            def width(low, high):
+                xs = [p[0] for p in points if low <= p[1] <= high]
+                return (max(xs) - min(xs)) if xs else 0.0
+
+            third = (bottom - top) / 3.0
+            if width(bottom - third, bottom) <= width(top, top + third):
+                raise AssertionError(
+                    f"{part_id}: the wide end (model z={wide_z}) is not at the "
+                    f"bottom of the front view - the part is drawn upside down")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
 def test_dimension_tables_have_exactly_one_home():
     """
     lib_fasteners used to keep its own copy of the metric thread table
@@ -3434,6 +3577,8 @@ GEOMETRY_TESTS = [
     test_dense_layout_trades_the_isometric_for_room,
     test_the_isometric_is_only_dropped_when_it_buys_something,
     test_turned_part_schemes_state_their_defining_dimensions,
+    test_the_front_view_is_not_mirrored,
+    test_a_part_is_drawn_the_way_up_it_is_built,
     test_dimension_tables_have_exactly_one_home,
     test_drawings_never_import_the_gui,
     test_drawing_writes_svg_and_dxf,

@@ -1825,8 +1825,25 @@ def create_drawing(shape, part_type, params, output_dir,
         # All three are always projected, even when the isometric ends up
         # dropped: whether to drop it is decided from the measurements,
         # and there is no way to measure a view that was never made.
+        # FrontView looks from -Y, NOT +Y.
+        #
+        # (0,-1,0) is a mirrored projection: measured, it puts +X to the
+        # right and +Z DOWNWARD, which is neither of the two views a
+        # viewer can physically stand in. Every non-sectioned part came
+        # out upside down - the pillow block stood on its bearing boss
+        # with its mounting foot in the air, and the flanged shaft's
+        # 2 mm flange dimension pointed at the far end of the shaft.
+        #
+        # It also disagreed with the SECTION views, which are built
+        # directly in model (x, z) and so were the right way up all
+        # along. Sectioned and unsectioned parts were being drawn in
+        # opposite orientations on the same sheet series.
+        #
+        # Nothing caught it because the check shapes were symmetric: a
+        # box, and a shaft whose steps are 30/45/30. Neither can tell
+        # one end from the other.
         directions = [
-            ('FrontView', FreeCAD.Vector(0, -1, 0)),
+            ('FrontView', FreeCAD.Vector(0, 1, 0)),
             ('TopView', FreeCAD.Vector(0, 0, -1)),
             ('IsoView', FreeCAD.Vector(1, -1, 1)),
         ]

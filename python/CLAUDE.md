@@ -98,8 +98,17 @@ rules discovered during development:
         18.2), and using the wrong one shifts every dimension while leaving a sheet that still looks
         entirely plausible.
     *   Axis mapping, measured, not assumed: **FrontView** `u←X, v←Z`; **TopView** `u←X, v←Y`.
-        Projected `v` increases with the model axis, and `_ViewFrame.y()` then flips it for SVG — so
-        the model's origin end appears at the *bottom* of the front view.
+        `_ViewFrame.y()` flips `v` for SVG, so the model's origin end appears at the *bottom* of the
+        front view.
+
+*   **The front view direction is `(0, 1, 0)` — looking from −Y. Do not "correct" it to `(0, -1, 0)`.**
+    That looks like the obvious choice and is a **mirrored** projection: measured, it gives +X to the
+    right and +Z *downward*, which is neither view a viewer can physically stand in. It shipped every
+    unsectioned part upside down — a pillow block resting on its bearing boss with its mounting foot
+    in the air — while the section views, built directly in model `(x, z)`, stayed the right way up,
+    so the two disagreed on the same sheet. Sign errors like this survive symmetric test shapes: a
+    box and a 30/45/30 shaft cannot tell one end of a part from the other. Check orientation with a
+    shape that is deliberately lopsided along the axis.
 
 *   **A wire's `Edges` are not in connected order.** Anything walking a section outline (hatching,
     area) must `discretize()` the **wire**, not each edge in turn, or the resulting polygon is
@@ -128,7 +137,7 @@ rules discovered during development:
 "C:\Program Files\FreeCAD 1.1\bin\python.exe" python\src\test_parts.py
 ```
 
-98 checks, no pytest and no test dependency. Run the same file under plain CPython to verify the
+100 checks, no pytest and no test dependency. Run the same file under plain CPython to verify the
 FreeCAD-free half still loads. Exits non-zero on failure.
 
 ## 5. Current Goal
