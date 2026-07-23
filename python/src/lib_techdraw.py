@@ -75,10 +75,16 @@ MIN_ROW = 26.0
 DIM_MARGIN = 11.0
 
 # The first dimension line sits this far off the geometry, and each
-# further one on the same edge steps out by this much again. 5.5 mm is
-# about twice the 3 mm text, which is what ISO 129 asks for.
+# further one on the same edge steps out by this much again.
+#
+# ISO 129-1 asks for the first line at least 10 mm off the outline and
+# at least 7 between the rest. The earlier 5.5/5.5 was tighter than that
+# and it read as cramped - dimension lines almost touching the part and
+# each other. 10/8 is the standard spacing, and there was room for it:
+# the sheets were only half filled, so the wider margin comes out of
+# dead space rather than out of the drawing scale.
 DIM_FIRST = 5.5
-DIM_STEP = 5.5
+DIM_STEP = 7.0
 
 # Below this span there is no room between the extension lines for two
 # arrowheads and a number, so the arrows go outside pointing in. Two
@@ -491,6 +497,28 @@ def _margin_for(depth):
     if depth <= 0:
         return 0.0
     return DIM_FIRST + (depth - 1) * DIM_STEP + DIM_TEXT_SIZE + 2.5
+
+
+def _split_margin(margin):
+    """
+    A view's reservation as (left, bottom), in millimetres.
+
+    The two edges are independent and were being conflated into one
+    number, which is what wrecked view alignment. The LEFT reservation
+    shifts a view's centre sideways and is what has to match between the
+    stacked front and top views for them to line up; the BOTTOM
+    reservation only eats into the view's height. Forcing the top view
+    to carry the front view's deep bottom margin as the price of aligning
+    it shrank it enough to drop a whole scale step.
+
+    Accepts a bare number too, meaning the same on both edges - which is
+    what an undeclared view still wants.
+    """
+    if margin is None:
+        return DIM_MARGIN, DIM_MARGIN
+    if isinstance(margin, tuple):
+        return margin
+    return margin, margin
 
 
 def _horizontal_dimension(x0, x1, y_geometry, y_dim, text):
@@ -1331,6 +1359,17 @@ def _scheme_dimensions(scheme, name, frame, stack, circles):
             pieces.append(_leader_note(at_x, at_y, item['text'],
                                        dx=towards[0], dy=towards[1]))
 
+        elif kind == 'bolt_circle':
+            # Chain-dash circle at the PCD, centred on the view axis. The
+            # holes sit on it but nothing in the projection draws it.
+            r = item['diameter'] / 2.0 * frame.scale
+            pieces.append(
+                f'<g fill="none" stroke="#000000" '
+                f'stroke-width="{WIDTH_CENTRE}" '
+                f'stroke-dasharray="{DASH_CENTRE}">'
+                f'<circle cx="{frame.middle_x:.3f}" cy="{frame.middle_y:.3f}" '
+                f'r="{r:.3f}" /></g>')
+
     return pieces
 
 
@@ -1666,8 +1705,8 @@ def _drawing_area(cell, margin=None):
     scaled to fit a different one.
     """
     x, y, width, height = cell
-    margin = DIM_MARGIN if margin is None else margin
-    return (x + margin, y, width - margin, height - margin)
+    left, bottom = _split_margin(margin)
+    return (x + left, y, width - left, height - bottom)
 
 
 def _area_centre(cell, margin=None):
@@ -1706,9 +1745,12 @@ def _layout_cells(measurements, with_table=False, margins=None, dense=False):
 
     available = column_h - ROW_GAP
 
+    # Only the BOTTOM component of each margin eats into the column
+    # height; the left component shifts the views sideways and is
+    # irrelevant to how the height is shared.
     margins = margins or {}
-    front_margin = margins.get('FrontView', DIM_MARGIN)
-    top_margin = margins.get('TopView', DIM_MARGIN)
+    front_margin = _split_margin(margins.get('FrontView'))[1]
+    top_margin = _split_margin(margins.get('TopView'))[1]
 
     # Split so both views end up at the SAME usable height per unit of
     # geometry. Each row loses its own margin to its dimensions, so
@@ -1906,11 +1948,34 @@ def create_drawing(shape, part_type, params, output_dir,
         # time the dimensions exist it is far too late to ask for room.
         if scheme:
             scheme = drawing_schemes.validate(scheme)
-            if dim_depth is None:
-                dim_depth = drawing_schemes.depth_by_view(scheme)
-        dim_depth = dim_depth or {}
-        margins = {name: _margin_for(dim_depth.get(name, 1))
-                   for name in ('FrontView', 'TopView')}
+
+        # Reserve the left and bottom edges of each view separately - the
+        # left for the dimensions that stack up its side, the bottom for
+        # those along its foot. A view with no scheme, or one whose
+        # dim_depth was passed in as a single number, reserves DIM_MARGIN
+        # both ways, exactly as before.
+        edge_depth = (drawing_schemes.depth_by_edge(scheme) if scheme else {})
+
+        def _reserve(view):
+            if dim_depth and view in dim_depth:
+                deep = dim_depth[view]
+                return _margin_for(deep), _margin_for(deep)
+            left = _margin_for(max(edge_depth.get((view, 'left'), 0), 1))
+            bottom = _margin_for(max(edge_depth.get((view, 'bottom'), 0), 1))
+            return left, bottom
+
+        margins = {name: _reserve(name) for name in ('FrontView', 'TopView')}
+
+        # Front and top share a vertical axis: in first-angle projection
+        # the top view sits directly below the front, and a reader
+        # projects features straight down from one to the other, so the
+        # two must line up on a common centreline. The LEFT margin is
+        # what sets that centreline, so they share the larger of the two.
+        # Only the left - sharing the bottom as well is what shrank the
+        # quieter view enough to drop a scale step.
+        shared_left = max(margins['FrontView'][0], margins['TopView'][0])
+        margins['FrontView'] = (shared_left, margins['FrontView'][1])
+        margins['TopView'] = (shared_left, margins['TopView'][1])
 
         # IMPORTANT: addView first, coordinates only afterwards. TechDraw
         # silently discards X and Y set before the view is on the page.

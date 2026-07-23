@@ -173,6 +173,18 @@ def note(view, u, v, text, towards=(1.0, -1.0)):
             'text': text, 'towards': towards, 'from_axis': False}
 
 
+def bolt_circle(view, diameter):
+    """
+    The chain-dash circle a bolt pattern is spaced on - its PCD.
+
+    A construction circle, not an edge of the part, so nothing in the
+    projection carries it: the holes sit ON it but it is not drawn
+    anywhere. Without it the four hole crosses are just four holes, and a
+    reader cannot see they lie on a circle or read the PCD off the view.
+    """
+    return {'kind': 'bolt_circle', 'view': view, 'diameter': float(diameter)}
+
+
 def radial_note(view, radius_at, v, text, towards=(1.0, -1.0)):
     """
     A leader onto a rotational feature, with u measured from the AXIS
@@ -219,6 +231,7 @@ REQUIRED = {
     'diameter': ('view', 'value', 'text'),
     'radius': ('view', 'value', 'text'),
     'note': ('view', 'u', 'v', 'text'),
+    'bolt_circle': ('view', 'diameter'),
 }
 
 
@@ -820,6 +833,7 @@ def dimension_flange(values, fits=None):
         diameter('TopView', values['bore_diameter'],
                  fit=fits.get('bore_diameter'), datum='A',
                  roughness=standards.roughness('bore')),
+        bolt_circle('TopView', pcd),
         radial_note('TopView', pcd / 2.0, outer / 2.0,
                     hole_pattern(int(values['num_bolts']),
                                  values['bolt_hole_diameter'], pcd)),
@@ -936,6 +950,23 @@ def depth_by_view(scheme):
     the bottom of the cell, so four dimensions up the left need room for
     four, not for four plus whatever the bottom happens to carry.
     """
+    per_view = {}
+    for (view, _edge), count in depth_by_edge(scheme).items():
+        per_view[view] = max(per_view.get(view, 0), count)
+    return per_view
+
+
+def depth_by_edge(scheme):
+    """
+    How many dimension lines each (view, edge) stacks, for the two margin
+    edges only.
+
+    The left and the bottom are reserved independently - the left shifts
+    a view sideways, the bottom eats its height - so they have to be
+    counted apart. Rolling them together and taking the max, which
+    depth_by_view still does for the dense-layout decision, over-reserves
+    the quieter edge and was dropping scale steps.
+    """
     per_edge = {}
     for item in scheme:
         if item['kind'] != 'linear':
@@ -944,8 +975,4 @@ def depth_by_view(scheme):
             continue
         key = (item['view'], item['edge'])
         per_edge[key] = per_edge.get(key, 0) + 1
-
-    depth = {}
-    for (view, _edge), count in per_edge.items():
-        depth[view] = max(depth.get(view, 0), count)
-    return depth
+    return per_edge

@@ -3215,6 +3215,85 @@ def test_v_belt_pulley_is_cut_to_its_datum_diameter():
             f"where DIN 6885 gives {key['width']}x{key['hub_depth']}")
 
 
+def test_front_and_top_views_share_a_vertical_axis():
+    """
+    In first-angle projection the top view sits directly below the front
+    view, and a reader projects features straight down from one to the
+    other - so the two have to line up on a common vertical centreline.
+
+    They drifted a couple of millimetres apart, because the margin that
+    shifts a view sideways was bigger on whichever view stacked more
+    dimensions. The fix reserves the left and bottom of each view
+    separately and shares only the left between the two; this checks the
+    result on the real sheet, by comparing where each view's geometry is
+    centred on the page.
+    """
+    import lib_techdraw
+    import re
+
+    output = os.path.join(_HERE, '_test_axis')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        for part_id, spec in sorted(parts_catalog.CATALOG.items()):
+            if not spec.get('drawing'):
+                continue
+            args, kwargs, values = parts_catalog.resolve_args(
+                spec, [str(p['default']) for p in spec['params']])
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            table = spec.get('data_table')
+            dimensions = spec.get('dimensions')
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output,
+                table_rows=(parts_catalog.load_hook(table)(values)
+                            if table else None),
+                fits=spec.get('fits'), runout=spec.get('runout'),
+                section=spec.get('section', False),
+                hatch_limit=(parts_catalog.load_hook(spec['hatch_limit'])(values)
+                             if spec.get('hatch_limit') else None),
+                scheme=(parts_catalog.load_hook(dimensions)(
+                            values, spec.get('fits'))
+                        if dimensions else None))
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                svg = handle.read()
+
+            # The first two placed groups are the front and top views.
+            groups = re.findall(
+                r'<g transform="translate\(([\d.-]+),([\d.-]+)\) '
+                r'scale\(([\d.-]+),(-[\d.-]+)\)">(.*?)</g>\s*<g>', svg, re.S)
+            if len(groups) < 2:
+                raise AssertionError(f"{part_id}: fewer than two views placed")
+
+            centres = []
+            for tx, ty, sx, sy, body in groups[:2]:
+                tx, sx = float(tx), float(sx)
+                xs = [tx + sx * float(a) for a, _b in
+                      re.findall(r'[ML] ?(-?[\d.]+),(-?[\d.]+)', body)]
+                xs += [tx + sx * float(a) for a, _b in
+                       re.findall(r'<circle cx="(-?[\d.]+)"', body) if False]
+                if not xs:
+                    centres.append(None)
+                    continue
+                centres.append((min(xs) + max(xs)) / 2.0)
+
+            front_c, top_c = centres
+            if front_c is None or top_c is None:
+                continue
+            if abs(front_c - top_c) > 0.5:
+                raise AssertionError(
+                    f"{part_id}: the front view is centred at x={front_c:.2f} "
+                    f"and the top view at x={top_c:.2f} - they are "
+                    f"{abs(front_c - top_c):.2f} mm out of vertical alignment")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
 def test_the_front_view_is_not_mirrored():
     """
     The front view must put model +Z up the page and +X to the right.
@@ -3455,6 +3534,60 @@ def test_fastener_schemes_state_what_a_bolt_is_ordered_by():
     if f"⌀{ds.format_value(values['ds'])}" not in texts:
         raise AssertionError(
             f"shoulder screw does not dimension its shoulder: {texts}")
+
+
+def test_flange_bolt_circle_has_a_centreline():
+    """
+    A bolt pattern needs the chain-dash circle it is spaced on.
+
+    The holes each get a centre cross already, but nothing drew the
+    circle through them - it is a construction circle with no edge in the
+    geometry - so a reader could not see the four holes lie on a circle
+    or read the PCD off the view.
+    """
+    import lib_techdraw
+    import re
+
+    output = os.path.join(_HERE, '_test_pcd')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        spec = parts_catalog.get_part('flange')
+        args, kwargs, values = parts_catalog.resolve_args(
+            spec, [str(p['default']) for p in spec['params']])
+        shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+        written = lib_techdraw.create_drawing(
+            shape, 'flange', values, output, fits=spec.get('fits'),
+            section=spec.get('section', False),
+            scheme=parts_catalog.load_hook(spec['dimensions'])(
+                values, spec.get('fits')))
+        with open(written['svg'], 'r', encoding='utf-8') as handle:
+            svg = handle.read()
+
+        circles = re.findall(
+            r'stroke-dasharray="' + re.escape(lib_techdraw.DASH_CENTRE)
+            + r'"><circle cx="[\d.-]+" cy="[\d.-]+" r="([\d.-]+)"', svg)
+        if not circles:
+            raise AssertionError(
+                "the flange has no chain-dash bolt-circle centreline")
+
+        scale = {'1:1.5': 1 / 1.5}[written['scale']]
+        expected = values['bolt_circle_diameter'] / 2.0 * scale
+        if not any(abs(float(r) - expected) < 0.2 for r in circles):
+            raise AssertionError(
+                f"the bolt-circle centreline radius is {circles}, expected "
+                f"{expected:.2f} mm for a {values['bolt_circle_diameter']:g} "
+                f"PCD at {written['scale']}")
+
+        # It has to be a chain-dash line, not a plain continuous one -
+        # a solid circle at the PCD reads as a real edge of the part.
+        for kind in ('svg', 'dxf'):
+            os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
 
 
 def test_runout_always_has_a_datum_to_point_at():
@@ -3757,10 +3890,12 @@ def test_margin_still_matches_the_single_line_one():
     _margin_for(1) must come out at exactly DIM_MARGIN.
 
     This is the guard on the whole per-view-margin refactor. Layout used
-    to reserve a hardcoded 11 mm on every view; now it reserves whatever
-    the part's dimension scheme asks for. If the one-line case drifts off
-    11 the scale changes on all sixteen existing sheets at once, and
-    nothing else in the suite would say why.
+    to reserve a fixed margin on every view; now it reserves whatever the
+    part's dimension scheme asks for. If the one-line case drifts off
+    DIM_MARGIN the scale changes on all sixteen existing sheets at once,
+    and nothing else in the suite would say why. The two are tied
+    together deliberately: DIM_MARGIN is what an undimensioned view
+    reserves, and it has to equal what one dimension line actually needs.
     """
     import lib_techdraw
 
@@ -3928,9 +4063,13 @@ def test_the_isometric_is_only_dropped_when_it_buys_something():
 
     tall = {'FrontView': (25.0, 105.0, 0.0, 0.0),
             'TopView': (25.0, 25.0, 0.0, 0.0)}
-    wide = {'FrontView': (200.0, 20.0, 0.0, 0.0),
-            'TopView': (200.0, 120.0, 0.0, 0.0)}
-    margins = {'FrontView': lib_techdraw._margin_for(4),
+    # Wide AND short, so the scale is bound by width - which is the only
+    # thing the wider merged column relaxes. An earlier fixture had a
+    # 120 mm-tall top view, so it was height-bound in the split column
+    # and the wider column bought it nothing; that tested nothing.
+    wide = {'FrontView': (250.0, 12.0, 0.0, 0.0),
+            'TopView': (250.0, 45.0, 0.0, 0.0)}
+    margins = {'FrontView': lib_techdraw._margin_for(1),
                'TopView': lib_techdraw._margin_for(1)}
 
     def scales(measurements):
@@ -4130,6 +4269,8 @@ GEOMETRY_TESTS = [
     test_datum_triangle_points_at_its_surface,
     test_section_diameters_are_dimensioned_across_the_axis,
     test_v_belt_pulley_is_cut_to_its_datum_diameter,
+    test_flange_bolt_circle_has_a_centreline,
+    test_front_and_top_views_share_a_vertical_axis,
     test_the_front_view_is_not_mirrored,
     test_a_part_is_drawn_the_way_up_it_is_built,
     test_dimension_tables_have_exactly_one_home,
