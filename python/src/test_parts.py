@@ -2461,6 +2461,193 @@ def test_every_part_builds():
 
 # --------------------------------------------------------------------------
 
+def test_scheme_descriptors_validate():
+    """
+    A malformed scheme must fail loudly at build time.
+
+    Otherwise it surfaces as a dimension quietly missing from a finished
+    looking sheet, which is the hardest drawing fault there is to spot.
+    """
+    import drawing_schemes as ds
+
+    good = [
+        ds.linear('FrontView', 'v', 0.0, 30.0),
+        ds.diameter('TopView', 20.0, fit='H7'),
+        ds.radius('TopView', 4.0),
+        ds.note('FrontView', 5.0, 5.0, ds.hole_pattern(4, 9.0, 75.0)),
+    ]
+    ds.validate(good)
+
+    # Text formatting is part of the contract - these strings go on a
+    # drawing somebody machines from.
+    if good[0]['text'] != '30':
+        raise AssertionError(f"linear text is {good[0]['text']!r}, want '30'")
+    if good[1]['text'] != '⌀20 H7':
+        raise AssertionError(f"diameter text is {good[1]['text']!r}")
+    if good[2]['text'] != 'R4':
+        raise AssertionError(f"radius text is {good[2]['text']!r}")
+    if good[3]['text'] != '4× ⌀9 EQ SP on ⌀75 PCD':
+        raise AssertionError(f"pattern text is {good[3]['text']!r}")
+
+    # A reference dimension is bracketed - it is stated, not inspected.
+    if ds.linear('FrontView', 'v', 0.0, 52.0, ref=True)['text'] != '(52)':
+        raise AssertionError("a reference dimension should be bracketed")
+
+    for bad, why in (
+            ([{'kind': 'nonsense'}], 'unknown kind'),
+            ([{'kind': 'linear', 'view': 'FrontView'}], 'missing fields'),
+            (['not a dict'], 'not a dict'),
+    ):
+        try:
+            ds.validate(bad)
+        except (ValueError, TypeError):
+            pass
+        else:
+            raise AssertionError(f"validate accepted {why}: {bad!r}")
+
+    # A zero-length dimension is always a bug in the scheme.
+    try:
+        ds.validate([ds.linear('FrontView', 'v', 12.0, 12.0)])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("validate accepted a zero-length dimension")
+
+    # And an axis it does not know about must not reach the renderer.
+    try:
+        ds.linear('FrontView', 'z', 0.0, 5.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("linear accepted an unknown axis")
+
+
+def test_scheme_depth_drives_the_margin():
+    """
+    Only the two margin edges count toward the reservation.
+
+    Dimensions on the top and right go into the gap between views, which
+    is not what the margin pays for. Counting them would shrink every
+    drawing that used one, for no reason.
+    """
+    import drawing_schemes as ds
+
+    scheme = [
+        ds.linear('FrontView', 'v', 0.0, 30.0),
+        ds.linear('FrontView', 'v', 30.0, 70.0),
+        ds.linear('FrontView', 'u', 0.0, 25.0),
+        ds.linear('FrontView', 'v', 0.0, 105.0, edge='right'),
+        ds.linear('TopView', 'u', 0.0, 40.0),
+        ds.diameter('TopView', 20.0),
+    ]
+    depth = ds.depth_by_view(scheme)
+
+    # Front: two on the left, one on the bottom. The 'right' one and the
+    # diameter are not stacked on a margin.
+    if depth.get('FrontView') != 3:
+        raise AssertionError(f"front depth is {depth.get('FrontView')}, want 3")
+    if depth.get('TopView') != 1:
+        raise AssertionError(f"top depth is {depth.get('TopView')}, want 1")
+
+
+def test_a_scheme_actually_reaches_the_sheet():
+    """
+    Drive a scheme end to end and check the numbers land where asked.
+
+    No catalog part declares a scheme yet, so without this the whole
+    render path ships unexercised.
+    """
+    import drawing_schemes as ds
+    import lib_techdraw
+    import parts_catalog
+
+    output = os.path.join(_HERE, '_test_scheme')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        spec = parts_catalog.get_part('stepped_shaft')
+        args, kwargs, values = parts_catalog.resolve_args(
+            spec, [str(p['default']) for p in spec['params']])
+        shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+        total = values['step1_length'] + values['step2_length'] + values['step3_length']
+        scheme = [
+            ds.linear('FrontView', 'v', 0.0, values['step1_length']),
+            ds.linear('FrontView', 'v', 0.0, total, edge='right'),
+            ds.diameter('TopView', values['step1_diameter'], fit='k6'),
+            ds.note('FrontView', 0.0, 0.0, 'TEST NOTE'),
+        ]
+
+        written = lib_techdraw.create_drawing(
+            shape, 'stepped_shaft', values, output,
+            fits=spec.get('fits'), scheme=scheme)
+        with open(written['svg'], 'r', encoding='utf-8') as handle:
+            svg = handle.read()
+
+        found = _dimension_texts(svg)
+        wanted = ds.format_value(values['step1_length'])
+        if wanted not in found:
+            raise AssertionError(
+                f"the scheme's {wanted!r} is not on the sheet; found {found}")
+        if 'TEST NOTE' not in svg:
+            raise AssertionError("the scheme's leader note never rendered")
+
+        # The generic pass must NOT also run: two passes would restate
+        # the same diameters in different places with nothing keeping
+        # them in agreement.
+        overall_height = lib_techdraw._format_dimension(total)
+        generic_only = [t for t in found if t == overall_height]
+        if len(generic_only) > 1:
+            raise AssertionError(
+                f"{overall_height!r} appears {len(generic_only)} times - "
+                f"the generic pass ran alongside the scheme")
+
+        # A scheme naming a feature that is not on that view has to say
+        # so on the sheet rather than dropping it.
+        blind = [ds.diameter('TopView', 999.0)]
+        written_blind = lib_techdraw.create_drawing(
+            shape, 'stepped_shaft', values, output, scheme=blind)
+        with open(written_blind['svg'], 'r', encoding='utf-8') as handle:
+            blind_svg = handle.read()
+        if 'not placed' not in blind_svg:
+            raise AssertionError(
+                "a dimension that could not be placed vanished silently")
+
+        for kind in ('svg', 'dxf'):
+            for result in (written, written_blind):
+                if os.path.exists(result[kind]):
+                    os.remove(result[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def test_schemes_module_is_freecad_free():
+    """
+    drawing_schemes has to load in LabVIEW's interpreter, which has no
+    FreeCAD - same rule as standards, parts_catalog, labview_api, paths.
+    """
+    import drawing_schemes
+    source_path = drawing_schemes.__file__.replace('.pyc', '.py')
+    with open(source_path, 'r', encoding='utf-8') as handle:
+        for number, line in enumerate(handle, start=1):
+            stripped = line.strip()
+            # Only real import statements - the module docstring says the
+            # words "import FreeCAD" while explaining the rule, and a
+            # substring search flags its own documentation.
+            if not (stripped.startswith('import ')
+                    or stripped.startswith('from ')):
+                continue
+            for banned in ('FreeCAD', 'Part', 'TechDraw', 'Mesh'):
+                if (stripped.startswith(f'import {banned}')
+                        or stripped.startswith(f'from {banned}')):
+                    raise AssertionError(
+                        f"drawing_schemes.py:{number} imports {banned}: "
+                        f"{stripped!r} - it will not load under LabVIEW")
+
+
 def test_margin_still_matches_the_single_line_one():
     """
     _margin_for(1) must come out at exactly DIM_MARGIN.
@@ -2685,6 +2872,9 @@ CATALOG_TESTS = [
     test_sprocket_dimensions_follow_iso_606,
     test_sprocket_flank_radius_barely_moves_with_tooth_count,
     test_sprocket_derive_hook_catches_it_first,
+    test_scheme_descriptors_validate,
+    test_scheme_depth_drives_the_margin,
+    test_schemes_module_is_freecad_free,
     test_drawing_can_be_switched_off,
     test_mass_needs_a_known_material,
     test_keyed_parts_state_their_keyway,
@@ -2717,6 +2907,7 @@ GEOMETRY_TESTS = [
     test_pulley_rejects_bad_geometry,
     test_sprocket_duplex_spacing,
     test_sprocket_rejects_bad_geometry,
+    test_a_scheme_actually_reaches_the_sheet,
     test_margin_still_matches_the_single_line_one,
     test_view_frame_maps_model_coordinates_onto_the_page,
     test_stacked_dimensions_step_clear_of_each_other,

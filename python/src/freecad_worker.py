@@ -52,6 +52,12 @@ if __name__ == '__main__':
             try:
                 note_template = spec.get('thread_note')
                 table = spec.get('data_table')
+                # The part's dimension scheme, if it has one. Parts
+                # without one fall back to the generic pass that
+                # dimensions overall extents and the larger circles.
+                dimensions = spec.get('dimensions')
+                scheme = (parts_catalog.load_hook(dimensions)(named_values)
+                          if dimensions else None)
                 written = lib_techdraw.create_drawing(
                     shape, part_type, named_values, working_dir,
                     thread_note=note_template.format(**named_values) if note_template else None,
@@ -63,6 +69,7 @@ if __name__ == '__main__':
                     section=spec.get('section', False),
                     hatch_limit=(parts_catalog.load_hook(spec['hatch_limit'])(named_values)
                                  if spec.get('hatch_limit') else None),
+                    scheme=scheme,
                 )
                 # stderr, not stdout: LabVIEW reads stdout as the model
                 # path (main_generator returns it verbatim), so an extra

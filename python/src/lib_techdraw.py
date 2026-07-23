@@ -41,6 +41,7 @@ import Part
 import TechDraw
 
 import standards
+import drawing_schemes
 
 # The template is A4 landscape, 297 x 210, and the SVG viewBox is in
 # millimetres, so page coordinates and template coordinates are the same
@@ -375,6 +376,8 @@ class _ViewFrame:
         self.scale = scale
         self.model_centre_x = centre_x
         self.model_centre_y = centre_y
+        self.model_width = width
+        self.model_height = height
         self.middle_x, self.middle_y = _area_centre(cell, margin)
         self.half_w = width * scale / 2.0
         self.half_h = height * scale / 2.0
@@ -382,6 +385,30 @@ class _ViewFrame:
         self.right = self.middle_x + self.half_w
         self.top = self.middle_y - self.half_h
         self.bottom = self.middle_y + self.half_h
+
+        # Projected extents, in model millimetres. A scheme places
+        # features as offsets from these rather than by naming a model
+        # coordinate, because the projection has already been re-centred
+        # on the solid's bounding box and the absolute position is gone.
+        self.u_min = centre_x - width / 2.0
+        self.u_max = centre_x + width / 2.0
+        self.v_min = centre_y - height / 2.0
+        self.v_max = centre_y + height / 2.0
+
+    def from_min_u(self, offset):
+        """Page x of a point 'offset' mm from the view's left-hand edge."""
+        return self.x(self.u_min + offset)
+
+    def from_min_v(self, offset):
+        """
+        Page y of a point 'offset' mm along the view's vertical axis,
+        measured from its BOTTOM on the page.
+
+        Projected v increases with the model axis and y() then flips it
+        for SVG, so offset 0 is the bottom of the view and it counts
+        upwards - which is how somebody reading a shaft thinks about it.
+        """
+        return self.y(self.v_min + offset)
 
     def x(self, model_x):
         return self.middle_x + (model_x - self.model_centre_x) * self.scale
@@ -1101,10 +1128,104 @@ def _fit_for(value, index, tolerance=0.05):
     return None
 
 
+def _match_circle(circles, value, as_diameter=True, tolerance=0.05):
+    """
+    The measured circle a scheme's diameter or radius refers to.
+
+    Matched by SIZE, because the renderer recovers circles from the
+    projection - which knows how big each one is but not which parameter
+    it came from. The closest match inside the tolerance wins, so a part
+    with a bore and a counterbore half a millimetre apart still picks the
+    right one.
+    """
+    best = None
+    for centre, radius, _count, _closed in circles or []:
+        measured = 2.0 * radius if as_diameter else radius
+        delta = abs(measured - value)
+        if delta <= tolerance and (best is None or delta < best[0]):
+            best = (delta, centre, radius)
+    return (best[1], best[2]) if best else None
+
+
+def _unplaceable(scheme, circles_by_view):
+    """
+    Scheme entries whose feature is not on the view they name.
+
+    Reported rather than skipped. A dimension that quietly fails to
+    appear is the hardest fault on a drawing to notice - the sheet looks
+    finished, and only measuring against the model finds it.
+    """
+    missing = []
+    for item in scheme:
+        if item['kind'] not in ('diameter', 'radius'):
+            continue
+        circles = circles_by_view.get(item['view']) or []
+        found = _match_circle(circles, item['value'],
+                              as_diameter=(item['kind'] == 'diameter'))
+        if found is None:
+            missing.append(item)
+    return missing
+
+
+def _scheme_linear(item, frame, stack):
+    """One scheme-declared distance, in page units."""
+    if item['axis'] == 'u':
+        x0 = frame.from_min_u(item['start'])
+        x1 = frame.from_min_u(item['end'])
+        edge = item['edge'] if item['edge'] in ('bottom', 'top') else 'bottom'
+        anchor = frame.bottom if edge == 'bottom' else frame.top
+        return _horizontal_dimension(x0, x1, anchor, stack.next(edge),
+                                     item['text'])
+    y0 = frame.from_min_v(item['start'])
+    y1 = frame.from_min_v(item['end'])
+    edge = item['edge'] if item['edge'] in ('left', 'right') else 'left'
+    anchor = frame.left if edge == 'left' else frame.right
+    return _vertical_dimension(y0, y1, anchor, stack.next(edge), item['text'])
+
+
+def _scheme_dimensions(scheme, name, frame, stack, circles):
+    """Render the entries of a scheme that belong to one view."""
+    pieces = []
+    angles = (45.0, 215.0, 135.0)
+    circular_seen = 0
+    for item in scheme:
+        if item['view'] != name:
+            continue
+        kind = item['kind']
+
+        if kind == 'linear':
+            pieces.append(_scheme_linear(item, frame, stack))
+
+        elif kind in ('diameter', 'radius'):
+            found = _match_circle(circles, item['value'],
+                                  as_diameter=(kind == 'diameter'))
+            if found is None:
+                continue          # reported by _unplaceable, not hidden
+            (mx, my), measured = found
+            page_x, page_y = frame.point(mx, my)
+            angle = item.get('angle')
+            if angle is None:
+                angle = angles[circular_seen % len(angles)]
+            circular_seen += 1
+            draw = (_diameter_dimension if kind == 'diameter'
+                    else _radius_dimension)
+            pieces.append(draw(page_x, page_y, measured * frame.scale,
+                               item['text'], angle_deg=angle))
+
+        elif kind == 'note':
+            at_x = frame.from_min_u(item['u'])
+            at_y = frame.from_min_v(item['v'])
+            towards = item.get('towards') or (1.0, -1.0)
+            pieces.append(_leader_note(at_x, at_y, item['text'],
+                                       dx=towards[0], dy=towards[1]))
+
+    return pieces
+
+
 def _view_dimensions(name, measurement, circles, cell, scale, is_round,
                      values=(), fit_index=None, runout=None,
                      sectioned=False, front_width=None,
-                     projected_width=None, margin=None):
+                     projected_width=None, margin=None, scheme=None):
     """
     Dimensions for one view, in page coordinates.
 
@@ -1130,6 +1251,15 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     top, bottom = frame.top, frame.bottom
 
     pieces = []
+    fit_index = fit_index or {}
+
+    # A part that declares a scheme is dimensioned entirely by it. The
+    # two must not be mixed: the generic pass picks its circles by size
+    # off the projection, so running both would restate half the
+    # scheme's diameters a second time, in a different place, with no
+    # guarantee the two agree.
+    if scheme:
+        pieces.extend(_scheme_dimensions(scheme, name, frame, stack, circles))
 
     # Overall width, below. On a turned part this IS the diameter, so it
     # gets the symbol - a bare "25" on a shaft would be ambiguous.
@@ -1137,7 +1267,6 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     # Skipped on the axial view of a round part, where it would repeat
     # the diameter the front view already gives. A dimension stated twice
     # is a dimension that can disagree with itself.
-    fit_index = fit_index or {}
 
     # Normally the axial view's overall width repeats the diameter the
     # front view already gives. Not when the front view is a SECTION: a
@@ -1160,7 +1289,7 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
                    and projected_width is not None
                    and abs(projected_width - width) > 0.01 * max(width, 1e-9))
 
-    if not duplicate and not partial_cut:
+    if not scheme and not duplicate and not partial_cut:
         width_text = _format_dimension(width)
         overall_fit = _fit_for(width, fit_index) if is_round else None
         if is_round:
@@ -1178,7 +1307,7 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
     # width and height differ in the third decimal and an exact test
     # let a duplicate diameter through.
     same_both_ways = abs(width - height) < 0.005 * max(width, height, 1e-9)
-    if not (is_round and same_both_ways):
+    if not scheme and not (is_round and same_both_ways):
         pieces.append(_vertical_dimension(top, bottom, left,
                                           stack.next('left'),
                                           _format_dimension(height)))
@@ -1221,7 +1350,7 @@ def _view_dimensions(name, measurement, circles, cell, scale, is_round,
 
     # Diameters: the largest bore or boss, and the smallest, which is
     # almost always the shaft bore and the one that matters for fit.
-    if circles:
+    if circles and not scheme:
         # Big enough to be worth an arrow at this scale, and not a repeat
         # of the overall width already dimensioned above.
         # Big enough to carry a leader on paper. 1 mm of radius is
@@ -1537,7 +1666,8 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
                cells=None, table_rows=None, title=None, material='Steel',
                is_round=False, values=(), scales=None, fields=None,
                fit_index=None, runout=None, sectioned=False,
-               front_width=None, projected_width=None, margins=None):
+               front_width=None, projected_width=None, margins=None,
+               scheme=None):
     """
     Drop the projected views and the annotation into the template.
 
@@ -1568,7 +1698,7 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
         dims = _view_dimensions(name, measurement, circles, cells[name],
                                 scale, is_round, values, fit_index, runout,
                                 sectioned, front_width, projected_width,
-                                margin=margins.get(name))
+                                margin=margins.get(name), scheme=scheme)
         if dims:
             body.append(f'<g>{dims}</g>')
 
@@ -1627,7 +1757,7 @@ def create_drawing(shape, part_type, params, output_dir,
                    drawn_by=None, approved_by='', company=None,
                    revision='A', issue_date=None, fits=None, runout=None,
                    section=False, hatch_limit=None, dim_depth=None,
-                   dense=None):
+                   dense=None, scheme=None):
     """
     Build a drawing of 'shape' and write it out as SVG and DXF.
 
@@ -1662,6 +1792,10 @@ def create_drawing(shape, part_type, params, output_dir,
         # because the reservation comes out of the drawing area, which
         # sets the scale, which decides where the geometry lands - by the
         # time the dimensions exist it is far too late to ask for room.
+        if scheme:
+            scheme = drawing_schemes.validate(scheme)
+            if dim_depth is None:
+                dim_depth = drawing_schemes.depth_by_view(scheme)
         dim_depth = dim_depth or {}
         margins = {name: _margin_for(dim_depth.get(name, 1))
                    for name in ('FrontView', 'TopView')}
@@ -1816,6 +1950,14 @@ def create_drawing(shape, part_type, params, output_dir,
 
         notes = [f"{name}: {count} hidden edges omitted"
                  for name, count in omitted.items()]
+
+        # A scheme entry whose feature is not on the view it names cannot
+        # be drawn. Say so on the sheet rather than dropping it: a
+        # dimension that silently fails to appear leaves a drawing that
+        # looks finished, and only measuring against the model finds it.
+        if scheme:
+            for item in _unplaceable(scheme, circle_groups):
+                notes.append(f"{item['text']} not placed on {item['view']}")
         # Title block. The date is the day the sheet was issued, which
         # is what a drawing is supposed to carry - the old template had
         # one baked in and every sheet claimed the same one. Mass comes
@@ -1852,7 +1994,7 @@ def create_drawing(shape, part_type, params, output_dir,
                 runout=runout, sectioned=bool(section_faces),
                 front_width=measurements['FrontView'][0],
                 projected_width=projected['FrontView'][0],
-                margins=margins))
+                margins=margins, scheme=scheme))
 
         return {'svg': svg_path, 'dxf': dxf_path, 'scale': scale_label,
                 'fields': fields}
