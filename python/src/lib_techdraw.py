@@ -1008,22 +1008,42 @@ def _surface_finish(x, y, ra, machined=True, text_size=2.5):
     return ''.join(parts)
 
 
-def _datum_label(x, y, letter, size=1.0):
+def _datum_label(x, y, letter, size=1.0, downward=False):
     """
     ISO 1101 datum feature symbol - the filled triangle and lettered box
     that a control frame refers back to.
+
+    (x, y) is the triangle's TIP, which is the point that touches the
+    feature. 'downward' mirrors the whole symbol so the triangle points
+    up at a surface from below and the box hangs clear underneath;
+    without it the triangle is drawn above its own tip, so anchoring the
+    tip on the bottom of a bore put the triangle inside the hole.
     """
     s = size
     box = 4.4 * s
+
+    if downward:
+        # Triangle points UP at the surface from below; stem and box
+        # hang underneath, clear of whatever the tip is sitting on.
+        base_y = y + 2.8 * s
+        stem_end = base_y + 4.0 * s
+        box_y = stem_end
+    else:
+        # The original arrangement: triangle above the tip, box below it.
+        base_y = y - 2.8 * s
+        stem_end = y + 4.0 * s
+        box_y = stem_end
+
     return ''.join([
         f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
-        f'<path d="M {x:.2f},{y:.2f} L {x:.2f},{y + 4.0 * s:.2f}" />',
-        f'<rect x="{x - box / 2:.2f}" y="{y + 4.0 * s:.2f}" '
+        f'<path d="M {x:.2f},{base_y:.2f} L {x:.2f},{stem_end:.2f}" />',
+        f'<rect x="{x - box / 2:.2f}" y="{box_y:.2f}" '
         f'width="{box:.2f}" height="{box:.2f}" />',
         '</g>',
-        f'<polygon points="{x:.2f},{y:.2f} {x - 1.6 * s:.2f},{y - 2.8 * s:.2f} '
-        f'{x + 1.6 * s:.2f},{y - 2.8 * s:.2f}" fill="#000000" stroke="none" />',
-        _dim_text(x, y + 4.0 * s + box - 1.1 * s, letter, anchor='middle'),
+        f'<polygon points="{x:.2f},{y:.2f} '
+        f'{x - 1.6 * s:.2f},{base_y:.2f} '
+        f'{x + 1.6 * s:.2f},{base_y:.2f}" fill="#000000" stroke="none" />',
+        _dim_text(x, box_y + box - 1.1 * s, letter, anchor='middle'),
     ])
 
 
@@ -1213,17 +1233,29 @@ def _scheme_dimensions(scheme, name, frame, stack, circles):
                                item['text'], angle_deg=angle))
 
             # A functional surface carries its finish and, if the scheme
-            # letters it, its datum. Placed exactly where the generic
-            # pass put them, so a part that gains a scheme does not
-            # quietly lose the marks it already had.
-            reach = measured * frame.scale
+            # letters it, its datum.
+            #
+            # Both sit OUTSIDE the circle, on opposite sides of it. The
+            # first version put the roughness apex at 0.7 of the radius -
+            # inside the bore - and the datum triangle on the circle,
+            # where it was drawn pointing down from above and so landed
+            # inside as well. On a keyed gear the two then sat on top of
+            # the keyway and each other.
+            #
+            # The standoff never drops below a symbol's own height, or a
+            # small bore on a small scale pulls the two marks into each
+            # other even once they are outside the circle.
+            reach = max(measured * frame.scale, 6.0)
             if item.get('roughness'):
+                # Apex on the surface, symbol growing upward and away.
                 pieces.append(_surface_finish(
-                    page_x + reach * 0.7, page_y + reach * 0.7,
+                    page_x, page_y - reach,
                     item['roughness'], text_size=2.2))
             if item.get('datum'):
+                # Triangle pointing up at the surface from below.
                 pieces.append(_datum_label(page_x, page_y + reach,
-                                           item['datum'], size=0.9))
+                                           item['datum'], size=0.9,
+                                           downward=True))
 
         elif kind == 'note':
             # 'from_axis' measures u out from the view's centreline

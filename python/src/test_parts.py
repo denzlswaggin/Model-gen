@@ -2669,6 +2669,136 @@ def test_shaft_scheme_states_what_a_turner_needs():
         raise AssertionError(f"no DIN 332 centre hole note in: {notes}")
 
 
+def test_feature_marks_sit_outside_the_feature():
+    """
+    The roughness symbol and the datum triangle must not be drawn inside
+    the bore they annotate.
+
+    They both were. The roughness apex was placed at 0.7 of the radius -
+    well inside the hole - and the datum triangle is drawn ABOVE its own
+    tip, so anchoring the tip on the circle put the triangle inside too.
+    On a keyed gear the pair landed on top of the keyway and each other.
+
+    A mark inside the feature is not a small cosmetic matter: the whole
+    point of putting a finish symbol on a surface rather than in the
+    notes is to say WHICH surface, and one floating in the middle of a
+    hole no longer says that.
+    """
+    import lib_techdraw
+    import math
+    import re
+
+    output = os.path.join(_HERE, '_test_marks')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        for part_id in ('spur_gear', 'flange', 'sprocket', 'timing_pulley'):
+            spec = parts_catalog.get_part(part_id)
+            args, kwargs, values = parts_catalog.resolve_args(
+                spec, [str(p['default']) for p in spec['params']])
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            table = spec.get('data_table')
+            dimensions = spec.get('dimensions')
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output,
+                table_rows=(parts_catalog.load_hook(table)(values)
+                            if table else None),
+                fits=spec.get('fits'), runout=spec.get('runout'),
+                section=spec.get('section', False),
+                hatch_limit=(parts_catalog.load_hook(spec['hatch_limit'])(values)
+                             if spec.get('hatch_limit') else None),
+                scheme=(parts_catalog.load_hook(dimensions)(
+                            values, spec.get('fits'))
+                        if dimensions else None))
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                svg = handle.read()
+
+            # The axial view is the second placed group; its translate is
+            # the bore centre, the bore being on the part's axis.
+            groups = re.findall(r'translate\(([\d.-]+),([\d.-]+)\) '
+                                r'scale\(([\d.-]+),', svg)
+            if len(groups) < 2:
+                raise AssertionError(f"{part_id}: no axial view on the sheet")
+            centre_x, centre_y, scale = (float(v) for v in groups[1])
+            bore = values.get('bore_diameter') or values.get('d_bore')
+            radius = bore / 2.0 * abs(scale)
+
+            # The APEX, not the text. The Ra label sits about 4 mm right
+            # and 7 mm above the apex, so it clears a small bore even
+            # when the symbol itself is sitting in the middle of the
+            # hole - checking the text is why the first version of this
+            # test passed against the very placement it was written for.
+            #
+            # _surface_finish draws a four-point path (left, apex, right,
+            # end of tail) immediately before its Ra text.
+            apexes = []
+            for match in re.finditer(
+                    r'<path d="M ([\d.-]+),([\d.-]+) L ([\d.-]+),([\d.-]+) '
+                    r'L ([\d.-]+),([\d.-]+) L ([\d.-]+),([\d.-]+)" />', svg):
+                if '>Ra ' in svg[match.end():match.end() + 400]:
+                    apexes.append((float(match.group(3)), float(match.group(4))))
+            if not apexes:
+                raise AssertionError(
+                    f"{part_id}: the bore carries a fit but no roughness mark")
+
+            # ON the circle is correct - ISO 1302 puts the apex against
+            # the surface it refers to - so only a symbol meaningfully
+            # inside the hole is a fault. The flange's apex lands at
+            # exactly its 13.3 mm bore radius.
+            for x, y in apexes:
+                distance = math.hypot(x - centre_x, y - centre_y)
+                if distance < radius - 0.5:
+                    raise AssertionError(
+                        f"{part_id}: the roughness symbol sits {distance:.1f} mm "
+                        f"from the centre of a {radius:.1f} mm bore - it is "
+                        f"inside the hole it annotates, so it no longer says "
+                        f"which surface it means")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def test_datum_triangle_points_at_its_surface():
+    """
+    A datum triangle placed below a surface must point UP at it, with the
+    lettered box hanging clear underneath.
+
+    Drawn the default way round the triangle sits above its own tip, so
+    anchoring it on the bottom of a circle puts the triangle inside.
+    """
+    import lib_techdraw
+    import re
+
+    tip_y = 100.0
+    down = lib_techdraw._datum_label(50.0, tip_y, 'A', size=1.0, downward=True)
+    up = lib_techdraw._datum_label(50.0, tip_y, 'A', size=1.0)
+
+    def triangle_ys(fragment):
+        pts = re.search(r'<polygon points="([^"]*)"', fragment).group(1)
+        return [float(p.split(',')[1]) for p in pts.split()]
+
+    # 'downward': every part of the triangle is at or BELOW the tip.
+    if any(y < tip_y - 1e-9 for y in triangle_ys(down)):
+        raise AssertionError(
+            "a downward datum triangle still reaches above its tip, so it "
+            "will be drawn inside the feature it points at")
+    # and the default still behaves as it always did
+    if not any(y < tip_y for y in triangle_ys(up)):
+        raise AssertionError("the default datum triangle changed direction")
+
+    # The box must not overlap the tip either.
+    box_y = float(re.search(r'<rect[^>]*y="([\d.-]+)"', down).group(1))
+    if box_y < tip_y:
+        raise AssertionError(
+            f"the datum box starts at {box_y} which is above the tip at "
+            f"{tip_y} - it will sit over the feature")
+
+
 def test_the_front_view_is_not_mirrored():
     """
     The front view must put model +Z up the page and +X to the right.
@@ -3577,6 +3707,8 @@ GEOMETRY_TESTS = [
     test_dense_layout_trades_the_isometric_for_room,
     test_the_isometric_is_only_dropped_when_it_buys_something,
     test_turned_part_schemes_state_their_defining_dimensions,
+    test_feature_marks_sit_outside_the_feature,
+    test_datum_triangle_points_at_its_surface,
     test_the_front_view_is_not_mirrored,
     test_a_part_is_drawn_the_way_up_it_is_built,
     test_dimension_tables_have_exactly_one_home,
