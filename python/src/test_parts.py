@@ -1710,6 +1710,9 @@ def test_mating_features_carry_their_fit():
             'timing_pulley': '⌀8 H7',
             'flange': '⌀40 H8',
             'pillow_block': '⌀52 H7',
+            # The precision shoulder screw's shoulder is a shaft-side
+            # running fit, so it takes an f-class rather than an H.
+            'precision_shoulder_screw': '⌀8 f9',
         }
         for part_id, wanted in expected.items():
             written, svg = _drawing_for(part_id, output)
@@ -3696,10 +3699,19 @@ def test_fastener_schemes_state_what_a_bolt_is_ordered_by():
         raise AssertionError(
             f"shoulder screw repeats its thread callout without the class "
             f"that thread_note already gives: {texts}")
-    # But it must state the shoulder, which is the point of the part.
-    if f"⌀{ds.format_value(values['ds'])}" not in texts:
+    # It must state the shoulder - the point of the part - and now WITH
+    # its fit. A part titled "precision" whose defining surface carried
+    # only the general tolerance was the reviewer's fair complaint;
+    # ISO 7379 holds the shoulder to f9, so the dimension has to show it.
+    shoulder_fit = spec.get('fits', {}).get('ds')
+    if not shoulder_fit:
         raise AssertionError(
-            f"shoulder screw does not dimension its shoulder: {texts}")
+            "the precision shoulder screw declares no fit on its shoulder")
+    wanted = f"⌀{ds.format_value(values['ds'])} {shoulder_fit}"
+    if wanted not in texts:
+        raise AssertionError(
+            f"shoulder screw does not dimension its shoulder with its fit "
+            f"({wanted!r}): {texts}")
 
 
 def test_flange_bolt_circle_has_a_centreline():

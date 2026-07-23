@@ -795,19 +795,29 @@ def dimension_precision_shoulder_screw(values, fits=None):
 
     z=0 is the underside of the head, so the part runs from -l-b up to
     +k and the view's bottom is the thread end.
+
+    The shoulder is a fitted surface, so it carries a finish to match its
+    f9 class: a running shoulder ground to a general Ra 3.2 is a
+    contradiction, since you cannot hold f9 on a surface that rough.
     """
+    import standards
+
     fits = fits or {}
     thread_length = values['b']
     shoulder = values['l']
     head = values['k']
     total = thread_length + shoulder + head
 
+    shoulder_finish = (standards.roughness('seat')
+                       if fits.get('ds') else None)
+
     return validate([
         linear('FrontView', 'v', 0.0, thread_length),
         linear('FrontView', 'v', thread_length, thread_length + shoulder),
         linear('FrontView', 'v', thread_length + shoulder, total),
         linear('FrontView', 'v', 0.0, total, edge='right'),
-        diameter('TopView', values['ds'], fit=fits.get('ds')),
+        diameter('TopView', values['ds'], fit=fits.get('ds'),
+                 roughness=shoulder_finish),
         diameter('TopView', values['dk']),
         radial_note('FrontView', 0.0, total - head / 2.0,
                     f"HEX SOCKET {format_value(values['s'])} A/F",

@@ -137,6 +137,14 @@ CATALOG = {
         'sharp': True,
         'drawing': True,
         'thread_note': 'M{d:g} - 6g',
+        # The shoulder is the ground guiding surface the part exists for,
+        # so it takes a running fit rather than the general tolerance.
+        # ISO 7379 holds the shoulder diameter to f9 - documented across
+        # manufacturer data (Ganter, Kipp, Misumi). The shoulder LENGTH
+        # is left on the general tolerance in the notes: ISO 7379 does
+        # tolerance it, but not to a band I can cite, and inventing one is
+        # how a drawing states a number nobody can stand behind.
+        'fits': {'ds': 'f9'},
         'params': [
             _f('d', 'Thread diameter', 6.0),
             _f('b', 'Thread length', 11.0),
