@@ -674,11 +674,19 @@ def dimension_v_belt_pulley(values, fits=None):
     the way round a pulley drawing does it, and the reverse of what this
     part used to do.
 
-    The groove itself is not called out here any more. It has a
-    cutting-data table now - section, datum width, height above and depth
-    below the datum line, angle, pitch and edge distance - which is where
-    a groove is specified, exactly as a gear's tooth form is. A leader
-    reading "34 degrees x 8 deep" was never enough to cut one from.
+    The groove itself is not called out here. It has a cutting-data
+    table now - section, datum width, height above and depth below the
+    datum line, angle, pitch and edge distance - which is where a groove
+    is specified, exactly as a gear's tooth form is. A leader reading
+    "34 degrees x 8 deep" was never enough to cut one from.
+
+    The datum diameter is not called out on the view either, for the
+    same reason: the table states it (Datum dia dw) along with the belt
+    section and the groove count. It used to be a leader here reading
+    "d100 DATUM, 2x SPA", 30 mm of text that landed on top of the overall
+    width and the groove pitch on the right of the section - the redundant
+    note restating the table in the one place it collided. The section
+    plus the table are complete without it.
     """
     import standards
 
@@ -697,15 +705,6 @@ def dimension_v_belt_pulley(values, fits=None):
         bore_fit=fits.get('bore_diameter', 'H7'),
         outside_text=f"({DIAMETER}{format_value(outside)})",
         roughness=standards.roughness('bore'))
-
-    # The datum diameter cannot be a diameter dimension: like a bolt
-    # circle it is a construction circle with no edge in the geometry for
-    # an arrow to touch. It is a leader onto the groove that defines it.
-    scheme.append(radial_note(
-        'FrontView', outside / 2.0, values['edge_distance'],
-        text=(f"{DIAMETER}{format_value(values['datum_diameter'])} DATUM, "
-              f"{int(values['grooves'])}× {values['profile']}"),
-        towards=(1.0, -1.0)))
 
     # Groove spacing, which the table gives as a number but which reads
     # far better as a dimension between two groove centres.
