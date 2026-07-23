@@ -608,45 +608,53 @@ def dimension_sprocket(values, fits=None):
 
 def dimension_v_belt_pulley(values, fits=None):
     """
-    A V-belt pulley states its groove as well as its body: the angle and
-    the depth are what decide whether the belt seats on its flanks or
-    bottoms out, and there is no table on this part to put them in.
+    A V-belt pulley.
+
+    The datum diameter is what the pulley is ordered by and what sets the
+    drive ratio, so it is dimensioned; the outside diameter is a
+    consequence of it and is stated for REFERENCE, in brackets. That is
+    the way round a pulley drawing does it, and the reverse of what this
+    part used to do.
+
+    The groove itself is not called out here any more. It has a
+    cutting-data table now - section, datum width, height above and depth
+    below the datum line, angle, pitch and edge distance - which is where
+    a groove is specified, exactly as a gear's tooth form is. A leader
+    reading "34 degrees x 8 deep" was never enough to cut one from.
     """
     import standards
 
     fits = fits or {}
+    outside = values['outside_diameter']
+    face = values['face_width']
+
     scheme = _rotational_body(
-        outside=values['d_out'],
-        stations=_disc_stations(values['w_pulley'], values['d_hub'],
-                                values['l_hub']),
-        total=_disc_total(values['w_pulley'], values['d_hub'],
-                          values['l_hub']),
-        hub_diameter=values['d_hub'],
-        bore=values['d_bore'],
-        bore_fit=fits.get('d_bore', 'H7'),
-        keyway_width=values['key_w'],
-        keyway_depth=values['key_h'],
+        outside=outside,
+        stations=_disc_stations(face, values['hub_diameter'],
+                                values['hub_length']),
+        total=_disc_total(face, values['hub_diameter'],
+                          values['hub_length']),
+        hub_diameter=values['hub_diameter'],
+        bore=values['bore_diameter'],
+        bore_fit=fits.get('bore_diameter', 'H7'),
+        outside_text=f"({DIAMETER}{format_value(outside)})",
         roughness=standards.roughness('bore'))
 
+    # The datum diameter cannot be a diameter dimension: like a bolt
+    # circle it is a construction circle with no edge in the geometry for
+    # an arrow to touch. It is a leader onto the groove that defines it.
     scheme.append(radial_note(
-        'FrontView', values['d_out'] / 2.0, values['w_pulley'] / 2.0,
-        text=(f"V-GROOVE {format_value(values['v_angle'])}° × "
-              f"{format_value(values['v_depth'])} DEEP × "
-              f"{format_value(values['v_width'])} WIDE"),
+        'FrontView', outside / 2.0, values['edge_distance'],
+        text=(f"{DIAMETER}{format_value(values['datum_diameter'])} DATUM, "
+              f"{int(values['grooves'])}× {values['profile']}"),
         towards=(1.0, -1.0)))
 
-    # The one keyed part in the catalog with no cutting-data table, so
-    # its keyway has nowhere else to be stated. Same convention
-    # standards.keyway_rows uses: the width with its class, and the
-    # distance over the bore, which is what a slip gauge can reach.
-    width, depth = values['key_w'], values['key_h']
-    if width > 0 and depth > 0:
-        fit = 'P9' if width <= 6.0 else 'Js9'
-        scheme.append(radial_note(
-            'TopView', 0.0, values['d_out'] / 2.0 + values['d_bore'] / 2.0,
-            text=(f"KEYWAY {format_value(width)} {fit}, "
-                  f"{format_value(values['d_bore'] + depth)} OVER BORE"),
-            towards=(1.0, -1.0)))
+    # Groove spacing, which the table gives as a number but which reads
+    # far better as a dimension between two groove centres.
+    if int(values['grooves']) > 1:
+        edge = values['edge_distance']
+        scheme.append(linear('FrontView', 'v', edge,
+                             edge + values['groove_pitch'], edge='right'))
     return validate(scheme)
 
 

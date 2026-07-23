@@ -75,6 +75,115 @@ def metric_thread(size):
 
 
 # --------------------------------------------------------------------------
+# ISO 4183 / DIN 2211 - V-belt pulley grooves
+#
+# A V-belt pulley is specified from its DATUM diameter, not its outside
+# diameter. The datum line is where the belt's neutral layer sits, so it
+# is what sets the speed ratio; the outside diameter is a consequence of
+# it and of how far the groove stands proud. Quoting a pulley by its
+# outside diameter - which is what this part used to do - gets the ratio
+# wrong by twice the height above the datum line on every pulley.
+#
+# Per profile:
+#   lw       datum width: the groove width AT the datum diameter
+#   ha       height of the datum line above the groove's outer edge
+#   hf       groove depth BELOW the datum line
+#   e        centre distance between adjacent grooves
+#   f        centre of the outermost groove to the end face
+#   swap     datum diameter at or below which the groove is 34 rather
+#            than 38 degrees. A small pulley bends the belt harder, and
+#            the belt's own section widens as it bends, so the groove has
+#            to close up to keep the flanks in contact.
+#
+# NOT VERIFIED against a supplier catalogue or a physical pulley - these
+# come from the published tables, the same standing caveat as every other
+# dimension table in this file. The root is modelled as a plain trapezoid
+# too: a real groove has a small radius at the bottom which is not
+# dimensioned here.
+# --------------------------------------------------------------------------
+# profile -> (lw, ha, hf, e, f, swap)
+V_BELT_GROOVES = {
+    # Narrow section, DIN 2211-1
+    'SPZ': (8.5, 2.0, 9.0, 12.0, 8.0, 80.0),
+    'SPA': (11.0, 2.75, 11.0, 15.0, 10.0, 118.0),
+    'SPB': (14.0, 3.5, 14.0, 19.0, 12.5, 190.0),
+    'SPC': (19.0, 4.8, 19.0, 25.5, 17.0, 315.0),
+    # Classical section, DIN 2217-1. Same widths, shallower grooves.
+    'Z': (8.5, 2.0, 7.0, 12.0, 7.0, 80.0),
+    'A': (11.0, 2.75, 8.7, 15.0, 9.0, 118.0),
+    'B': (14.0, 3.5, 10.8, 19.0, 11.5, 190.0),
+    'C': (19.0, 4.8, 14.3, 25.5, 16.0, 315.0),
+}
+
+V_BELT_PROFILES = ['SPZ', 'SPA', 'SPB', 'SPC', 'Z', 'A', 'B', 'C']
+
+
+def v_belt_groove(profile, datum_diameter):
+    """
+    Groove geometry for one V-belt profile at a given datum diameter.
+
+    Everything a pulley drawing has to state, worked out from the two
+    things a user actually chooses: which belt, and what datum diameter.
+    """
+    key = str(profile).strip().upper()
+    try:
+        lw, ha, hf, pitch, edge, swap = V_BELT_GROOVES[key]
+    except KeyError:
+        raise ValueError(
+            f"Unknown V-belt profile {profile!r}. "
+            f"Known: {', '.join(V_BELT_PROFILES)}")
+
+    if datum_diameter <= 0:
+        raise ValueError("Datum diameter must be positive")
+
+    angle = 34.0 if datum_diameter <= swap else 38.0
+    half = math.tan(math.radians(angle / 2.0))
+
+    # The groove is a trapezoid: lw wide at the datum line, opening out
+    # above it and closing in below.
+    top_width = lw + 2.0 * ha * half
+    root_width = lw - 2.0 * hf * half
+    if root_width <= 0:
+        raise ValueError(
+            f"A {key} groove at {angle:g} degrees closes to nothing "
+            f"{hf:g} mm below the datum line - the flanks cross"
+        )
+
+    outside = datum_diameter + 2.0 * ha
+    root_diameter = datum_diameter - 2.0 * hf
+    if root_diameter <= 0:
+        raise ValueError(
+            f"A {key} groove is {hf:g} mm deep below the datum line, which "
+            f"a {datum_diameter:g} mm datum diameter cannot carry"
+        )
+
+    return {
+        'profile': key,
+        'datum_diameter': float(datum_diameter),
+        'outside_diameter': outside,
+        'root_diameter': root_diameter,
+        'angle': angle,
+        'datum_width': lw,
+        'top_width': top_width,
+        'root_width': root_width,
+        'above_datum': ha,
+        'below_datum': hf,
+        'depth': ha + hf,
+        'pitch': pitch,
+        'edge_distance': edge,
+    }
+
+
+def v_belt_pulley_width(profile, grooves):
+    """Face width for a given number of grooves: (z-1) pitches plus two edges."""
+    groove = v_belt_groove(profile, 100.0)      # width does not depend on it
+    count = int(grooves)
+    if count < 1:
+        raise ValueError("A pulley needs at least one groove")
+    return (count - 1) * groove['pitch'] + 2.0 * groove['edge_distance']
+
+
+# --------------------------------------------------------------------------
 # DIN 912 - socket head cap screws
 #
 # Lived in lib_fasteners, which imports FreeCAD, so nothing running in
@@ -1200,6 +1309,99 @@ def derive_ball_bearing(values):
         'shields': shields,
         'clearance': values['clearance'],
     }
+
+
+def derive_v_belt_pulley(values):
+    """
+    Expand the V-belt pulley from its profile and datum diameter.
+
+    This part used to make the user type the groove angle, depth and
+    width by hand, with nothing checking they were a real belt section -
+    the only part left in the catalog doing that, and the reason its
+    drawing could state "34 degrees x 8 deep" and still not be enough to
+    cut the groove from.
+
+    The keyway comes from DIN 6885 by way of the bore now, like every
+    other keyed part here. lib_common.keyway_tool's docstring has been
+    complaining about this one specifically.
+    """
+    profile = str(values['profile']).strip().upper()
+    datum = values['datum_diameter']
+    grooves = int(values['grooves'])
+    bore = values['bore_diameter']
+    hub = values['hub_diameter']
+
+    if bore <= 0:
+        raise ValueError("Bore diameter must be positive")
+    if hub > 0 and hub <= bore:
+        raise ValueError(
+            f"Hub diameter {hub:g} must be larger than the bore {bore:g}, "
+            f"or 0 for no hub")
+
+    groove = v_belt_groove(profile, datum)
+    width = v_belt_pulley_width(profile, grooves)
+
+    # The groove root has to leave a wall between it and the bore, or the
+    # pulley is cut in half. Checked here so the LabVIEW dialog can say
+    # so before the worker is launched.
+    wall = (groove['root_diameter'] - max(bore, hub)) / 2.0
+    if wall <= 1.0:
+        raise ValueError(
+            f"A {profile} groove at {datum:g} mm datum bottoms out at "
+            f"{groove['root_diameter']:.1f} mm, leaving {wall:.1f} mm of wall "
+            f"over a {max(bore, hub):g} mm bore or hub - raise the datum "
+            f"diameter or drop to a smaller section")
+
+    if bore > _KEY_MIN_SHAFT:
+        key = parallel_key(bore)
+        keyway_width, keyway_depth = key['width'], key['hub_depth']
+    else:
+        keyway_width = keyway_depth = 0.0
+
+    return {
+        'profile': groove['profile'],
+        'grooves': grooves,
+        'datum_diameter': groove['datum_diameter'],
+        'outside_diameter': groove['outside_diameter'],
+        'root_diameter': groove['root_diameter'],
+        'groove_angle': groove['angle'],
+        'datum_width': groove['datum_width'],
+        'top_width': groove['top_width'],
+        'above_datum': groove['above_datum'],
+        'below_datum': groove['below_datum'],
+        'groove_depth': groove['depth'],
+        'groove_pitch': groove['pitch'],
+        'edge_distance': groove['edge_distance'],
+        'face_width': width,
+        'bore_diameter': bore,
+        'hub_diameter': hub,
+        'hub_length': values['hub_length'],
+        'keyway_width': keyway_width,
+        'keyway_depth': keyway_depth,
+    }
+
+
+def v_belt_drawing_data(values):
+    """
+    A V-belt pulley's data table.
+
+    The datum diameter leads, because that is what the pulley is
+    specified and ordered by and what sets the drive ratio. The outside
+    diameter is a consequence and is marked as such.
+    """
+    return [
+        ('Belt section', str(values['profile'])),
+        ('Grooves', f"{int(values['grooves'])}"),
+        ('Datum dia dw', f"{values['datum_diameter']:.2f}"),
+        ('Outside dia de', f"{values['outside_diameter']:.2f}"),
+        ('Groove angle', f"{values['groove_angle']:g} deg"),
+        ('Datum width lw', f"{values['datum_width']:g}"),
+        ('Above datum ha', f"{values['above_datum']:g}"),
+        ('Below datum hf', f"{values['below_datum']:g}"),
+        ('Groove pitch e', f"{values['groove_pitch']:g}"),
+        ('Edge distance f', f"{values['edge_distance']:g}"),
+        ('Standard', 'ISO 4183 / DIN 2211'),
+    ] + keyway_rows(values)
 
 
 def bearing_drawing_data(values):

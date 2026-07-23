@@ -637,63 +637,83 @@ def create_timing_pulley(profile, teeth, belt_width, bore_diameter,
 # Legacy
 # ==========================================================================
 
-def create_v_belt_pulley(d_out, w_pulley, v_angle, v_depth, v_width, d_hub, l_hub, d_bore, key_w, key_h):
+def create_v_belt_pulley(profile, grooves, datum_diameter, outside_diameter,
+                         root_diameter, groove_angle, datum_width, top_width,
+                         above_datum, below_datum, groove_depth, groove_pitch,
+                         edge_distance, face_width, bore_diameter,
+                         hub_diameter=0.0, hub_length=0.0,
+                         keyway_width=0.0, keyway_depth=0.0):
     """
-    A V-belt pulley with a hub and a keyway.
+    ISO 4183 / DIN 2211 V-belt pulley.
 
-    Parameters:
-    d_out    - Pulley outside diameter
-    w_pulley - Width of the pulley body
-    v_angle  - Included angle of the V-groove, degrees (typically 34 or 38)
-    v_depth  - Groove depth
-    v_width  - Groove width at the outer edge
-    d_hub    - Hub diameter
-    l_hub    - Hub projection (how far the hub stands proud of the body)
-    d_bore   - Bore diameter for the shaft
-    key_w    - Keyway width
-    key_h    - Keyway height, measured from the bore wall
+    Specified from the DATUM diameter, not the outside diameter. The
+    datum line is where the belt's neutral layer runs, so it is what sets
+    the drive ratio; the outside diameter falls out of it. The old
+    version of this function took an outside diameter and a groove angle,
+    depth and width typed in by hand, which could describe a groove no
+    belt on the market fits.
+
+    Every argument normally arrives already worked out by
+    standards.derive_v_belt_pulley. They stay explicit so the function
+    can be driven directly and so nothing here has to know the tables.
+
+    Grooves are spaced 'groove_pitch' apart with 'edge_distance' from the
+    outermost groove centre to each face, which is what sets the face
+    width - a two-groove SPA pulley is 35 mm wide because 15 + 2x10 is.
     """
+    if grooves < 1:
+        raise ValueError("A pulley needs at least one groove")
+    if bore_diameter <= 0:
+        raise ValueError("Bore diameter must be positive")
+    if hub_diameter and hub_diameter <= bore_diameter:
+        raise ValueError("Hub diameter must exceed the bore, or be 0")
+    if root_diameter <= max(bore_diameter, hub_diameter):
+        raise ValueError(
+            f"The groove root at {root_diameter:g} reaches the "
+            f"{max(bore_diameter, hub_diameter):g} bore or hub")
 
-    # 1. Basic body: main cylinder fused to the hub cylinder.
-    body = Part.makeCylinder(d_out / 2.0, w_pulley)
-    hub = Part.makeCylinder(d_hub / 2.0, w_pulley + l_hub)
-    pulley_solid = body.fuse(hub)
+    # 1. Body, and the hub standing proud of the +Z face.
+    body = Part.makeCylinder(outside_diameter / 2.0, face_width)
+    if hub_diameter > 0 and hub_length > 0:
+        body = body.fuse(Part.makeCylinder(hub_diameter / 2.0,
+                                           face_width + hub_length))
 
-    # 2. The V-groove, as a revolved 2D profile cut away.
-    alpha = math.radians(v_angle / 2.0)
-    bot_w_half = (v_width / 2.0) - (v_depth * math.tan(alpha))
+    # 2. The grooves. Each is a trapezoid revolved about the axis:
+    #    top_width at the outside diameter, datum_width at the datum
+    #    line, closing to root_width at the bottom.
+    half = math.tan(math.radians(groove_angle / 2.0))
+    root_width = datum_width - 2.0 * below_datum * half
+    if root_width <= 0:
+        raise ValueError(
+            f"A {groove_angle:g} degree groove {below_datum:g} mm below the "
+            f"datum line closes to nothing - the flanks cross")
 
-    z_center = w_pulley / 2.0
-    r_outer = (d_out / 2.0) + 5.0  # Overrun, so the cut breaks the surface cleanly
+    overrun = outside_diameter / 2.0 + 5.0
+    for index in range(int(grooves)):
+        centre = edge_distance + index * groove_pitch
+        profile_points = [
+            FreeCAD.Vector(overrun, 0, centre - top_width / 2.0 - EPS),
+            FreeCAD.Vector(outside_diameter / 2.0, 0, centre - top_width / 2.0),
+            FreeCAD.Vector(root_diameter / 2.0, 0, centre - root_width / 2.0),
+            FreeCAD.Vector(root_diameter / 2.0, 0, centre + root_width / 2.0),
+            FreeCAD.Vector(outside_diameter / 2.0, 0, centre + top_width / 2.0),
+            FreeCAD.Vector(overrun, 0, centre + top_width / 2.0 + EPS),
+        ]
+        wire = Part.makePolygon(profile_points + [profile_points[0]])
+        cutter = Part.Face(wire).revolve(FreeCAD.Vector(0, 0, 0),
+                                         FreeCAD.Vector(0, 0, 1), 360)
+        body = body.cut(cutter)
 
-    p1 = FreeCAD.Vector(r_outer, 0, z_center - v_width/2.0)
-    p2 = FreeCAD.Vector((d_out/2.0) - v_depth, 0, z_center - bot_w_half)
-    p3 = FreeCAD.Vector((d_out/2.0) - v_depth, 0, z_center + bot_w_half)
-    p4 = FreeCAD.Vector(r_outer, 0, z_center + v_width/2.0)
-    
-    # Close the cutter off on the outside.
-    p5 = FreeCAD.Vector(r_outer + 10, 0, z_center + v_width/2.0)
-    p6 = FreeCAD.Vector(r_outer + 10, 0, z_center - v_width/2.0)
+    # 3. Bore and keyway, cut through body and hub as one tool. The
+    #    keyway comes from DIN 6885 via lib_common now rather than from
+    #    two numbers typed in by hand.
+    total = face_width + (hub_length if hub_diameter > 0 else 0.0)
+    bore = Part.makeCylinder(bore_diameter / 2.0, total + 2 * EPS,
+                             FreeCAD.Vector(0, 0, -EPS))
+    if keyway_width > 0 and keyway_depth > 0:
+        bore = bore.fuse(lib_common.keyway_tool(
+            bore_diameter, total, width=keyway_width,
+            hub_depth=keyway_depth, origin=FreeCAD.Vector(0, 0, -EPS)))
+    body = body.cut(bore)
 
-    wire = Part.makePolygon([p1, p2, p3, p4, p5, p6, p1])
-    face = Part.Face(wire)
-
-    # Revolve the profile about the z axis, giving the groove as a ring.
-    groove_cut = face.revolve(FreeCAD.Vector(0,0,0), FreeCAD.Vector(0,0,1), 360)
-    pulley_solid = pulley_solid.cut(groove_cut)
-
-    # 3. Cut the bore and the keyway, using EPS for clean surface breaks.
-    total_length = w_pulley + l_hub + (2 * EPS)
-    bore = Part.makeCylinder(d_bore / 2.0, total_length)
-    bore.translate(FreeCAD.Vector(0, 0, -EPS))
-
-    # The keyway, as a rectangular prism.
-    keyway = Part.makeBox(key_w, (d_bore / 2.0) + key_h, total_length)
-    # Centre it on the x axis and drop it along z.
-    keyway.translate(FreeCAD.Vector(-key_w / 2.0, 0, -EPS))
-
-    # Bore and keyway fused into a single cutting tool.
-    center_hole = bore.fuse(keyway)
-    pulley_solid = pulley_solid.cut(center_hole)
-    
-    return lib_common.finish(pulley_solid)
+    return lib_common.finish(body)

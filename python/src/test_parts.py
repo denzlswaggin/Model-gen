@@ -2518,6 +2518,102 @@ def test_every_part_builds():
 
 # --------------------------------------------------------------------------
 
+def test_v_belt_grooves_follow_iso_4183():
+    """
+    The groove table has to hold together as geometry, not just as
+    numbers: a V-belt pulley is specified from its DATUM diameter, and
+    everything else is derived off it.
+    """
+    for profile in standards.V_BELT_PROFILES:
+        for datum in (63.0, 100.0, 200.0, 400.0):
+            groove = standards.v_belt_groove(profile, datum)
+
+            # Outside stands ha proud of the datum line, per side; the
+            # root sits hf below it.
+            if abs(groove['outside_diameter']
+                   - (datum + 2 * groove['above_datum'])) > 1e-9:
+                raise AssertionError(
+                    f"{profile} at {datum}: outside diameter is not the datum "
+                    f"plus twice the height above it")
+            if abs(groove['root_diameter']
+                   - (datum - 2 * groove['below_datum'])) > 1e-9:
+                raise AssertionError(
+                    f"{profile} at {datum}: root diameter is not the datum "
+                    f"less twice the depth below it")
+
+            # The groove opens outward from the datum line and closes
+            # inward, and must not close past nothing - a crossed pair of
+            # flanks is a groove that cannot be cut.
+            if not (groove['root_width'] < groove['datum_width']
+                    < groove['top_width']):
+                raise AssertionError(
+                    f"{profile} at {datum}: widths do not increase outward "
+                    f"({groove['root_width']:.2f}, {groove['datum_width']:.2f}, "
+                    f"{groove['top_width']:.2f})")
+            if groove['root_width'] <= 0:
+                raise AssertionError(
+                    f"{profile} at {datum}: the flanks cross before the root")
+
+            if groove['angle'] not in (34.0, 38.0):
+                raise AssertionError(
+                    f"{profile}: groove angle {groove['angle']} is neither "
+                    f"34 nor 38 degrees")
+
+    # A small pulley bends the belt harder, so it takes the CLOSER
+    # groove. Checked either side of the changeover.
+    swap = standards.V_BELT_GROOVES['SPA'][5]
+    if standards.v_belt_groove('SPA', swap)['angle'] != 34.0:
+        raise AssertionError("at the changeover diameter the groove is still 34")
+    if standards.v_belt_groove('SPA', swap + 1.0)['angle'] != 38.0:
+        raise AssertionError("past the changeover the groove should open to 38")
+
+    # Face width is (z-1) pitches plus an edge distance at each end.
+    for grooves in (1, 2, 5):
+        expected = ((grooves - 1) * standards.V_BELT_GROOVES['SPB'][3]
+                    + 2 * standards.V_BELT_GROOVES['SPB'][4])
+        if abs(standards.v_belt_pulley_width('SPB', grooves) - expected) > 1e-9:
+            raise AssertionError(f"SPB face width wrong for {grooves} grooves")
+
+    try:
+        standards.v_belt_groove('SPX', 100.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an unknown belt section was accepted")
+
+
+def test_v_belt_derive_hook_catches_it_first():
+    """
+    A groove that would cut into the bore has to be refused by the hook,
+    not by the geometry function.
+
+    The hook runs inside labview_api.validate, so a check that lives only
+    in the factory reaches the user as a FreeCAD traceback after the
+    worker has launched, instead of a sentence before it does.
+    """
+    base = {'profile': 'SPC', 'datum_diameter': 100.0, 'grooves': 1,
+            'bore_diameter': 20.0, 'hub_diameter': 0.0, 'hub_length': 0.0}
+
+    # SPC is 19 mm deep below the datum line, so a 100 mm datum bottoms
+    # out at 62 - fine over a 20 bore, not over a 60 one.
+    standards.derive_v_belt_pulley(dict(base))
+
+    for broken, why in (
+            ({'bore_diameter': 60.0}, 'groove root reaching the bore'),
+            ({'hub_diameter': 60.0}, 'groove root reaching the hub'),
+            ({'datum_diameter': 30.0}, 'a datum too small for the section'),
+            ({'hub_diameter': 10.0}, 'a hub smaller than the bore'),
+    ):
+        values = dict(base)
+        values.update(broken)
+        try:
+            standards.derive_v_belt_pulley(values)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"derive accepted {why}: {broken}")
+
+
 def test_scheme_descriptors_validate():
     """
     A malformed scheme must fail loudly at build time.
@@ -2910,6 +3006,77 @@ def test_datum_triangle_points_at_its_surface():
         raise AssertionError(
             f"the datum box starts at {box_y} which is above the tip at "
             f"{tip_y} - it will sit over the feature")
+
+
+def test_v_belt_pulley_is_cut_to_its_datum_diameter():
+    """
+    The solid must match the groove table it was derived from, checked
+    against closed-form geometry rather than against itself.
+
+    A revolved trapezoid has an exact volume by Pappus, so a groove cut
+    to the wrong depth, angle or width shows up as a volume that does not
+    reconcile - which is the only way to catch a groove that is valid,
+    plausible and the wrong shape.
+    """
+    import math
+
+    spec = parts_catalog.get_part('v_belt_pulley')
+    args, kwargs, values = parts_catalog.resolve_args(
+        spec, [str(p['default']) for p in spec['params']])
+    shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+
+    if not shape.isValid():
+        raise AssertionError("the pulley is not a valid solid")
+
+    # It is drawn over its OUTSIDE diameter, which stands proud of the
+    # datum diameter it is specified by.
+    outside = values['outside_diameter']
+    if abs(shape.BoundBox.XLength - outside) > 0.05:
+        raise AssertionError(
+            f"the pulley measures {shape.BoundBox.XLength:.2f} across but its "
+            f"outside diameter is {outside:.2f}")
+    if abs(outside - values['datum_diameter']) < 1e-6:
+        raise AssertionError(
+            "outside and datum diameter are equal - the pulley is being "
+            "built to its datum diameter, which is not a surface")
+
+    expected_width = standards.v_belt_pulley_width(values['profile'],
+                                                   values['grooves'])
+    if abs(values['face_width'] - expected_width) > 1e-9:
+        raise AssertionError(
+            f"face width {values['face_width']} does not match the "
+            f"{values['grooves']}-groove spacing, which gives {expected_width}")
+
+    # Closed form: body plus hub, less bore, keyway and the grooves.
+    half = math.tan(math.radians(values['groove_angle'] / 2.0))
+    top = values['datum_width'] + 2 * values['above_datum'] * half
+    root = values['datum_width'] - 2 * values['below_datum'] * half
+    radial = (outside - values['root_diameter']) / 2.0
+    area = (top + root) / 2.0 * radial
+    centroid = radial / 3.0 * (2 * top + root) / (top + root)
+    groove_volume = area * 2 * math.pi * (values['root_diameter'] / 2.0 + centroid)
+
+    total_length = values['face_width'] + values['hub_length']
+    predicted = (math.pi * (outside / 2.0) ** 2 * values['face_width']
+                 + math.pi * (values['hub_diameter'] / 2.0) ** 2 * values['hub_length']
+                 - math.pi * (values['bore_diameter'] / 2.0) ** 2 * total_length
+                 - values['keyway_width'] * values['keyway_depth'] * total_length
+                 - values['grooves'] * groove_volume)
+
+    error = abs(predicted - shape.Volume) / shape.Volume
+    if error > 0.005:
+        raise AssertionError(
+            f"the pulley measures {shape.Volume:.0f} mm3 against a predicted "
+            f"{predicted:.0f} ({100 * error:.2f}% out) - a groove is not the "
+            f"shape the table says")
+
+    # The keyway comes from DIN 6885 now, not from two numbers typed in.
+    key = standards.parallel_key(values['bore_diameter'])
+    if (values['keyway_width'], values['keyway_depth']) != (key['width'],
+                                                            key['hub_depth']):
+        raise AssertionError(
+            f"the keyway is {values['keyway_width']}x{values['keyway_depth']} "
+            f"where DIN 6885 gives {key['width']}x{key['hub_depth']}")
 
 
 def test_the_front_view_is_not_mirrored():
@@ -3771,6 +3938,8 @@ CATALOG_TESTS = [
     test_sprocket_dimensions_follow_iso_606,
     test_sprocket_flank_radius_barely_moves_with_tooth_count,
     test_sprocket_derive_hook_catches_it_first,
+    test_v_belt_grooves_follow_iso_4183,
+    test_v_belt_derive_hook_catches_it_first,
     test_scheme_descriptors_validate,
     test_dimension_values_keep_their_decimals,
     test_shaft_scheme_states_what_a_turner_needs,
@@ -3823,6 +3992,7 @@ GEOMETRY_TESTS = [
     test_no_two_annotations_are_printed_on_top_of_each_other,
     test_feature_marks_sit_outside_the_feature,
     test_datum_triangle_points_at_its_surface,
+    test_v_belt_pulley_is_cut_to_its_datum_diameter,
     test_the_front_view_is_not_mirrored,
     test_a_part_is_drawn_the_way_up_it_is_built,
     test_dimension_tables_have_exactly_one_home,

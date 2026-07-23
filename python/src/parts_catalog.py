@@ -427,25 +427,29 @@ CATALOG = {
         ],
     },
     'v_belt_pulley': {
-        'label': 'V-Belt Pulley',
+        'label': 'V-Belt Pulley (ISO 4183)',
         'category': 'Gears & Pulleys',
         'factory': 'lib_gears:create_v_belt_pulley',
+        'derive': 'standards:derive_v_belt_pulley',
         'dimensions': 'drawing_schemes:dimension_v_belt_pulley',
+        'data_table': 'standards:v_belt_drawing_data',
         'sharp': False,
         'drawing': True,
         'section': True,
-        'fits': {'d_bore': 'H7', 'key_w': 'Js9'},
+        'runout': '0.05',
+        'fits': {'bore_diameter': 'H7'},
         'params': [
-            _f('d_out', 'Outer diameter', 100.0),
-            _f('w_pulley', 'Pulley width', 20.0),
-            _f('v_angle', 'V-groove angle', 34.0, unit='deg', minimum=1.0, maximum=179.0),
-            _f('v_depth', 'V-groove depth', 8.0),
-            _f('v_width', 'V-groove width at rim', 13.0),
-            _f('d_hub', 'Hub diameter', 40.0),
-            _f('l_hub', 'Hub protrusion', 10.0),
-            _f('d_bore', 'Bore diameter', 20.0),
-            _f('key_w', 'Keyway width', 6.0),
-            _f('key_h', 'Keyway height above bore', 2.8),
+            # Datum diameter, not outside diameter: the datum line is
+            # where the belt's neutral layer runs, so it is what sets the
+            # drive ratio and what a pulley is ordered by. Everything
+            # else about the groove follows from the section.
+            _e('profile', 'Belt section', 'SPA',
+               ['SPZ', 'SPA', 'SPB', 'SPC', 'Z', 'A', 'B', 'C']),
+            _f('datum_diameter', 'Datum (pitch) diameter dw', 100.0),
+            _i('grooves', 'Number of grooves', 2, minimum=1, maximum=12),
+            _f('bore_diameter', 'Bore diameter', 20.0),
+            _f('hub_diameter', 'Hub diameter (0 = none)', 40.0, minimum=0.0),
+            _f('hub_length', 'Hub protrusion', 10.0, minimum=0.0),
         ],
     },
 }
