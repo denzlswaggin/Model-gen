@@ -2522,13 +2522,115 @@ def test_scheme_descriptors_validate():
         raise AssertionError("linear accepted an unknown axis")
 
 
+def test_dimension_values_keep_their_decimals():
+    """
+    A dimension must print the number the part was actually built to.
+
+    One decimal place is not enough. A DIN 471 groove for a 20 mm shaft
+    is 1.35 wide; rounded to '1.4' on the sheet it is a groove the
+    retaining ring does not fit, and nothing downstream would catch it -
+    the model is right, only the drawing lies.
+    """
+    import drawing_schemes as ds
+    import standards
+
+    groove = standards.retaining_ring_groove(20.0)
+    printed = ds.format_value(groove['groove_width'])
+    if float(printed) != groove['groove_width']:
+        raise AssertionError(
+            f"groove width {groove['groove_width']} printed as {printed!r}, "
+            f"which is a different groove")
+
+    # Whole millimetres must not grow decimals, or every length on every
+    # sheet turns into 30.00.
+    for value, want in ((30.0, '30'), (105.0, '105'), (4.0, '4'),
+                        (27.3, '27.3'), (1.35, '1.35'), (0.5, '0.5')):
+        got = ds.format_value(value)
+        if got != want:
+            raise AssertionError(f"{value} printed as {got!r}, want {want!r}")
+
+
+def test_shaft_scheme_states_what_a_turner_needs():
+    """
+    The stepped shaft's scheme has to carry the things the generic pass
+    could never know: every step length, the overall, both fitted
+    diameters, and the two standard features.
+
+    The chain summing to the overall is the real check. A chain that does
+    not add up is the classic dimensioning error, and it is exactly what
+    a reader uses the overall dimension to verify.
+    """
+    import drawing_schemes as ds
+    import parts_catalog
+
+    spec = parts_catalog.get_part('stepped_shaft')
+    _args, _kwargs, values = parts_catalog.resolve_args(
+        spec, [str(p['default']) for p in spec['params']])
+    scheme = ds.dimension_stepped_shaft(values, spec.get('fits'))
+
+    steps = values['steps']
+    total = sum(length for _diameter, length in steps)
+
+    # The chain runs up the left; the overall sits on the opposite side
+    # so it costs no stack level, and a stack level is drawing area.
+    chain = [item for item in scheme
+             if item['kind'] == 'linear' and item['view'] == 'FrontView'
+             and item['edge'] == 'left']
+    if len(chain) != len(steps):
+        raise AssertionError(
+            f"{len(chain)} dimensions up the left for {len(steps)} steps")
+
+    overalls = [item for item in scheme
+                if item['kind'] == 'linear' and item['view'] == 'FrontView'
+                and item['edge'] == 'right'
+                and abs((item['end'] - item['start']) - total) < 1e-9]
+    if not overalls:
+        raise AssertionError(
+            f"no overall length of {total} on the right of the front view")
+
+    walked = 0.0
+    for item, (_diameter, length) in zip(chain, steps):
+        if abs(item['start'] - walked) > 1e-9:
+            raise AssertionError(
+                f"chain breaks: a link starts at {item['start']}, "
+                f"expected {walked}")
+        if abs((item['end'] - item['start']) - length) > 1e-9:
+            raise AssertionError(
+                f"a chain link measures {item['end'] - item['start']}, "
+                f"but its step is {length}")
+        walked = item['end']
+    if abs(walked - total) > 1e-9:
+        raise AssertionError(
+            f"the chain adds up to {walked}, the overall says {total}")
+
+    # Every fitted diameter has to appear, with its class.
+    notes = ' | '.join(item['text'] for item in scheme)
+    for name, fit_class in (spec.get('fits') or {}).items():
+        value = values[name]
+        wanted = f"⌀{ds.format_value(value)} {fit_class}"
+        if wanted not in notes:
+            raise AssertionError(f"{wanted!r} is not on the sheet: {notes}")
+
+    # And the two standard features, at the sizes the standards give.
+    key = standards.parallel_key(values['step2_diameter'])
+    if f"{ds.format_value(key['width'])} × {ds.format_value(key['shaft_depth'])}" not in notes:
+        raise AssertionError(f"no DIN 6885 keyway callout in: {notes}")
+    if 'DIN 471' not in notes:
+        raise AssertionError(f"no DIN 471 groove callout in: {notes}")
+    if 'DIN 332' not in notes:
+        raise AssertionError(f"no DIN 332 centre hole note in: {notes}")
+
+
 def test_scheme_depth_drives_the_margin():
     """
-    Only the two margin edges count toward the reservation.
+    Only the two margin edges count toward the reservation, and the
+    larger of them wins rather than their sum.
 
     Dimensions on the top and right go into the gap between views, which
-    is not what the margin pays for. Counting them would shrink every
-    drawing that used one, for no reason.
+    is not what the margin pays for. And the reservation is one figure
+    taken off both the left and the bottom of the cell, so two up the
+    left plus one along the bottom needs room for two, not for three -
+    over-reserving costs drawing area, which costs scale.
     """
     import drawing_schemes as ds
 
@@ -2542,12 +2644,18 @@ def test_scheme_depth_drives_the_margin():
     ]
     depth = ds.depth_by_view(scheme)
 
-    # Front: two on the left, one on the bottom. The 'right' one and the
-    # diameter are not stacked on a margin.
-    if depth.get('FrontView') != 3:
-        raise AssertionError(f"front depth is {depth.get('FrontView')}, want 3")
+    # Front: two on the left, one on the bottom, so the deepest edge is
+    # two. The 'right' one and the diameter are not on a margin at all.
+    if depth.get('FrontView') != 2:
+        raise AssertionError(f"front depth is {depth.get('FrontView')}, want 2")
     if depth.get('TopView') != 1:
         raise AssertionError(f"top depth is {depth.get('TopView')}, want 1")
+
+    # Four stacked on one edge does need room for four.
+    deep = [ds.linear('FrontView', 'v', float(n), float(n + 1))
+            for n in range(4)]
+    if ds.depth_by_view(deep).get('FrontView') != 4:
+        raise AssertionError("four dimensions on one edge should reserve four")
 
 
 def test_a_scheme_actually_reaches_the_sheet():
@@ -2809,6 +2917,104 @@ def test_narrow_dimensions_put_their_arrows_outside():
         raise AssertionError("a roomy vertical dimension should centre its value")
 
 
+def test_the_isometric_is_only_dropped_when_it_buys_something():
+    """
+    The merged column is WIDER, not taller, so it only helps a part whose
+    scale is limited by its width.
+
+    The first rule here counted dimensions - three stacked lines meant
+    drop the isometric - and that was wrong. A stepped shaft is 25 across
+    and 105 long: deep enough in dimensions to trip any such threshold,
+    and it gains nothing whatever from extra width. It was losing its
+    pictorial view and getting the same 1:1.5 in return.
+    """
+    import lib_techdraw
+
+    tall = {'FrontView': (25.0, 105.0, 0.0, 0.0),
+            'TopView': (25.0, 25.0, 0.0, 0.0)}
+    wide = {'FrontView': (200.0, 20.0, 0.0, 0.0),
+            'TopView': (200.0, 120.0, 0.0, 0.0)}
+    margins = {'FrontView': lib_techdraw._margin_for(4),
+               'TopView': lib_techdraw._margin_for(1)}
+
+    def scales(measurements):
+        out = []
+        for dense in (False, True):
+            cells = lib_techdraw._layout_cells(measurements, False,
+                                               margins, dense=dense)
+            out.append(lib_techdraw._fit_scale(measurements, cells, margins)[0])
+        return out
+
+    tall_normal, tall_dense = scales(tall)
+    if tall_dense > tall_normal * 1.001:
+        raise AssertionError(
+            "a tall narrow part gained scale from the wider column - "
+            "the fixture no longer represents the case this guards")
+
+    wide_normal, wide_dense = scales(wide)
+    if wide_dense <= wide_normal * 1.001:
+        raise AssertionError(
+            f"a wide flat part gained nothing from the merged column "
+            f"({wide_normal} -> {wide_dense}) - dense mode is doing nothing")
+
+
+def test_turned_part_schemes_state_their_defining_dimensions():
+    """
+    The three simpler turned parts, each against what its own drawing has
+    to carry to be makeable.
+    """
+    import drawing_schemes as ds
+    import parts_catalog
+    import standards
+
+    def scheme_for(part_id):
+        spec = parts_catalog.get_part(part_id)
+        _a, _k, values = parts_catalog.resolve_args(
+            spec, [str(p['default']) for p in spec['params']])
+        hook = parts_catalog.load_hook(spec['dimensions'])
+        return hook(values, spec.get('fits')), values
+
+    # A washer is two diameters and a thickness - and each exactly once.
+    scheme, values = scheme_for('spacer')
+    texts = [item['text'] for item in scheme]
+    for wanted in (ds.format_value(values['thickness']),
+                   '⌀' + ds.format_value(values['outer_diameter']),
+                   '⌀' + ds.format_value(values['inner_diameter'])):
+        if texts.count(wanted) != 1:
+            raise AssertionError(
+                f"spacer states {wanted!r} {texts.count(wanted)} times, "
+                f"want exactly once: {texts}")
+
+    # A bearing carries its three mounting dimensions and nothing else -
+    # the rest is the manufacturer's business and lives in the table.
+    scheme, values = scheme_for('ball_bearing')
+    bearing = standards.ball_bearing(str(values['designation']).strip())
+    texts = [item['text'] for item in scheme]
+    for wanted in (ds.format_value(bearing['width']),
+                   '⌀' + ds.format_value(bearing['outside']),
+                   '⌀' + ds.format_value(bearing['bore'])):
+        if wanted not in texts:
+            raise AssertionError(f"bearing is missing {wanted!r}: {texts}")
+    if len(scheme) != 3:
+        raise AssertionError(
+            f"a bearing drawing should carry three dimensions, not "
+            f"{len(scheme)}: {texts}")
+
+    # The flanged shaft's two lengths must add up to its overall.
+    scheme, values = scheme_for('flanged_shaft')
+    lengths = [item for item in scheme if item['kind'] == 'linear']
+    chain = [i for i in lengths if i['edge'] == 'left']
+    overall = [i for i in lengths if i['edge'] == 'right']
+    if not overall:
+        raise AssertionError("the flanged shaft states no overall length")
+    walked = sum(i['end'] - i['start'] for i in chain)
+    stated = overall[0]['end'] - overall[0]['start']
+    if abs(walked - stated) > 1e-9:
+        raise AssertionError(
+            f"flanged shaft chain adds up to {walked} but the overall "
+            f"says {stated}")
+
+
 def test_dense_layout_trades_the_isometric_for_room():
     """
     A heavily dimensioned part gives up the pictorial view and takes its
@@ -2873,6 +3079,8 @@ CATALOG_TESTS = [
     test_sprocket_flank_radius_barely_moves_with_tooth_count,
     test_sprocket_derive_hook_catches_it_first,
     test_scheme_descriptors_validate,
+    test_dimension_values_keep_their_decimals,
+    test_shaft_scheme_states_what_a_turner_needs,
     test_scheme_depth_drives_the_margin,
     test_schemes_module_is_freecad_free,
     test_drawing_can_be_switched_off,
@@ -2913,6 +3121,8 @@ GEOMETRY_TESTS = [
     test_stacked_dimensions_step_clear_of_each_other,
     test_narrow_dimensions_put_their_arrows_outside,
     test_dense_layout_trades_the_isometric_for_room,
+    test_the_isometric_is_only_dropped_when_it_buys_something,
+    test_turned_part_schemes_state_their_defining_dimensions,
     test_drawings_never_import_the_gui,
     test_drawing_writes_svg_and_dxf,
     test_drawing_views_stay_inside_their_cells,

@@ -44,10 +44,32 @@ VALID_EDGES = ('bottom', 'left', 'top', 'right')
 VALID_AXES = ('u', 'v')
 
 
+def step_starts(steps):
+    """
+    Where each step begins along the axis, and the total length.
+
+    Steps run from z=0 upward, so these are also the offsets a front-view
+    dimension uses directly - projected v counts from the bottom of the
+    view, which is the z=0 end.
+    """
+    starts, total = [], 0.0
+    for _, length in steps:
+        starts.append(total)
+        total += length
+    return starts, total
+
+
 def format_value(value):
-    """A dimension value as it should read: one decimal, no trailing .0."""
-    text = f"{float(value):.1f}"
-    return text[:-2] if text.endswith('.0') else text
+    """
+    A dimension as it should read: enough decimals to be true, no more.
+
+    Two places, then trailing zeros stripped - NOT one place. A DIN 471
+    groove for a 20 mm shaft is 1.35 wide, and rounding that to '1.4' on
+    the sheet asks for a groove the retaining ring does not fit. Whole
+    millimetres still come out whole: 30, not 30.00.
+    """
+    text = f"{float(value):.2f}".rstrip('0').rstrip('.')
+    return text or '0'
 
 
 def linear(view, axis, start, end, text=None, edge=None, ref=False):
@@ -171,6 +193,182 @@ def validate(scheme):
     return list(scheme)
 
 
+# --- the schemes themselves --------------------------------------------
+
+def dimension_stepped_shaft(values, fits=None):
+    """
+    A turned shaft the way a turner reads one.
+
+    The step lengths run as a CHAIN up the left of the front view, with
+    the overall length outside them. That ordering is the convention and
+    it is also the check: the chain has to add up to the overall, and a
+    reader can see at a glance whether it does.
+
+    Diameters go on as leaders against each step rather than as
+    dimensions across the silhouette. On a shaft every step shares the
+    same axis, so dimensioning them across the view stacks four lines on
+    top of each other through the middle of the part; a leader points at
+    the one surface it means.
+    """
+    fits = fits or {}
+    steps = values['steps']
+    starts, total = step_starts(steps)
+    largest = max(d for d, _ in steps)
+    axis_u = largest / 2.0          # the centreline, as a u offset
+
+    scheme = []
+
+    # Chain of step lengths, innermost first.
+    for index, (_dia, length) in enumerate(steps):
+        scheme.append(linear('FrontView', 'v',
+                             starts[index], starts[index] + length))
+
+    # Overall length on the OPPOSITE side from the chain, not stacked
+    # outside it. Both are standard, but a side of its own costs no stack
+    # level, and a stack level is drawing area: on the flanged shaft the
+    # extra level was enough to push the sheet from 1:1 down to 1:1.5.
+    scheme.append(linear('FrontView', 'v', 0.0, total, edge='right'))
+
+    # One leader per step, onto that step's own surface.
+    for index, (dia, length) in enumerate(steps):
+        fit = fits.get(f'step{index + 1}_diameter')
+        text = DIAMETER + format_value(dia)
+        if fit:
+            text += ' ' + fit
+        scheme.append(note('FrontView',
+                           u=axis_u + dia / 2.0,
+                           v=starts[index] + length / 2.0,
+                           text=text))
+
+    # The keyway is what the shaft transmits through, so it is dimensioned
+    # rather than left to the general tolerance.
+    keyway = values.get('keyway')
+    if keyway:
+        index = int(keyway['step']) - 1
+        dia, length = steps[index]
+        centre = starts[index] + length / 2.0
+        half = keyway['length'] / 2.0
+        scheme.append(linear('FrontView', 'v', centre - half, centre + half,
+                             edge='right'))
+        scheme.append(note(
+            'FrontView',
+            u=axis_u + dia / 2.0,
+            v=centre - half,
+            text=(f"{format_value(keyway['width'])} × "
+                  f"{format_value(keyway['depth'])} DIN 6885"),
+            towards=(-1.0, 1.0)))
+
+    # DIN 471 groove: the ring that holds the bearing on cannot be cut to
+    # a general tolerance either.
+    groove = values.get('retaining_groove')
+    if groove:
+        index = int(groove['step']) - 1
+        _dia, length = steps[index]
+        width = groove['groove_width']
+        centre = starts[index] + length - 2.0 * width
+        scheme.append(linear('FrontView', 'v', 0.0, centre, edge='right'))
+        scheme.append(diameter_note_for_groove(groove, axis_u, centre))
+
+    if values.get('end_chamfer'):
+        scheme.append(note('FrontView', u=axis_u + steps[0][0] / 2.0, v=0.0,
+                           text=chamfer_callout(values['end_chamfer']),
+                           towards=(1.0, 1.0)))
+
+    if values.get('centre_holes'):
+        scheme.append(note('FrontView', u=axis_u, v=total,
+                           text='DIN 332 - A, BOTH ENDS',
+                           towards=(1.0, -1.0)))
+
+    # The axial view carries the one diameter that is a real circle on it
+    # and is worth restating: the largest.
+    largest_fit = None
+    for index, (dia, _length) in enumerate(steps):
+        if abs(dia - largest) < 1e-9:
+            largest_fit = fits.get(f'step{index + 1}_diameter')
+            break
+    scheme.append(diameter('TopView', largest, fit=largest_fit))
+
+    return validate(scheme)
+
+
+def dimension_spacer(values, fits=None):
+    """
+    A washer: two diameters and a thickness, and nothing else.
+
+    The front view is a section, so its width is the outside diameter
+    across the cut - which is where the OD is stated. The bore is a real
+    circle only on the axial view, so it is stated there. Neither number
+    appears twice; a dimension given on two views is one that can
+    disagree with itself.
+    """
+    outer = values['outer_diameter']
+    inner = values['inner_diameter']
+    return validate([
+        linear('FrontView', 'v', 0.0, values['thickness']),
+        linear('FrontView', 'u', 0.0, outer,
+               text=DIAMETER + format_value(outer)),
+        diameter('TopView', inner, fit=(fits or {}).get('inner_diameter')),
+    ])
+
+
+def dimension_flanged_shaft(values, fits=None):
+    """
+    Flange plus plain shaft: the two lengths chained, the two diameters
+    as leaders.
+    """
+    flange_thickness = 2.0          # lib_fasteners.FLANGE_THICKNESS
+    flange_diameter = values['flange_radius'] * 2.0
+    shaft_diameter = values['shaft_radius'] * 2.0
+    shaft_height = values['shaft_height']
+    total = flange_thickness + shaft_height
+    axis_u = flange_diameter / 2.0
+
+    return validate([
+        linear('FrontView', 'v', 0.0, flange_thickness),
+        linear('FrontView', 'v', flange_thickness, total),
+        linear('FrontView', 'v', 0.0, total, edge='right'),
+        note('FrontView', u=axis_u + flange_diameter / 2.0,
+             v=flange_thickness / 2.0,
+             text=DIAMETER + format_value(flange_diameter),
+             towards=(1.0, 1.0)),
+        note('FrontView', u=axis_u + shaft_diameter / 2.0,
+             v=flange_thickness + shaft_height / 2.0,
+             text=DIAMETER + format_value(shaft_diameter)),
+    ])
+
+
+def dimension_ball_bearing(values, fits=None):
+    """
+    A bearing carries exactly three dimensions: bore, outside diameter
+    and width. Everything else about it is in the data table, because
+    everything else about it is the manufacturer's business, not the
+    fitter's.
+
+    The tolerance classes come off the table too, so they are not
+    repeated on the dimensions - ISO 15 sets them for the designation and
+    a drawing restating them invites the two to drift apart.
+    """
+    import standards
+
+    bearing = standards.ball_bearing(str(values['designation']).strip())
+    return validate([
+        linear('FrontView', 'v', 0.0, bearing['width']),
+        linear('FrontView', 'u', 0.0, bearing['outside'],
+               text=DIAMETER + format_value(bearing['outside'])),
+        diameter('TopView', bearing['bore']),
+    ])
+
+
+def diameter_note_for_groove(groove, axis_u, centre):
+    """The DIN 471 groove callout - its diameter and width in one note."""
+    return note('FrontView',
+                u=axis_u + groove['groove_diameter'] / 2.0,
+                v=centre,
+                text=(f"{DIAMETER}{format_value(groove['groove_diameter'])} × "
+                      f"{format_value(groove['groove_width'])} DIN 471"),
+                towards=(1.0, -1.0))
+
+
 def depth_by_view(scheme):
     """
     How many dimension lines each view stacks on its margin edges.
@@ -182,13 +380,22 @@ def depth_by_view(scheme):
     Only the two margin edges are counted. Dimensions on the top and
     right go into the gap between views, which is not what the margin
     pays for, and counting them would shrink every drawing that used one.
+
+    The two edges are counted separately and the LARGER wins, not the
+    sum: the reservation is a single figure taken off both the left and
+    the bottom of the cell, so four dimensions up the left need room for
+    four, not for four plus whatever the bottom happens to carry.
     """
-    depth = {}
+    per_edge = {}
     for item in scheme:
         if item['kind'] != 'linear':
             continue
         if item['edge'] not in ('bottom', 'left'):
             continue
-        view = item['view']
-        depth[view] = depth.get(view, 0) + 1
+        key = (item['view'], item['edge'])
+        per_edge[key] = per_edge.get(key, 0) + 1
+
+    depth = {}
+    for (view, _edge), count in per_edge.items():
+        depth[view] = max(depth.get(view, 0), count)
     return depth

@@ -55,8 +55,12 @@ if __name__ == '__main__':
                 # The part's dimension scheme, if it has one. Parts
                 # without one fall back to the generic pass that
                 # dimensions overall extents and the larger circles.
+                # Takes the catalog's fits as well as the values, so a
+                # scheme can put the ISO 286 class on the dimension it
+                # belongs to instead of restating it in a note.
                 dimensions = spec.get('dimensions')
-                scheme = (parts_catalog.load_hook(dimensions)(named_values)
+                scheme = (parts_catalog.load_hook(dimensions)(
+                              named_values, spec.get('fits'))
                           if dimensions else None)
                 written = lib_techdraw.create_drawing(
                     shape, part_type, named_values, working_dir,

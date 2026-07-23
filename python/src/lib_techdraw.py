@@ -1800,20 +1800,17 @@ def create_drawing(shape, part_type, params, output_dir,
         margins = {name: _margin_for(dim_depth.get(name, 1))
                    for name in ('FrontView', 'TopView')}
 
-        # A part whose dimensions need more than about two stacked lines
-        # has outgrown half the sheet, so it takes the isometric's column
-        # and loses the isometric.
-        if dense is None:
-            dense = any(depth >= 3 for depth in dim_depth.values())
-
         # IMPORTANT: addView first, coordinates only afterwards. TechDraw
         # silently discards X and Y set before the view is on the page.
+        #
+        # All three are always projected, even when the isometric ends up
+        # dropped: whether to drop it is decided from the measurements,
+        # and there is no way to measure a view that was never made.
         directions = [
             ('FrontView', FreeCAD.Vector(0, -1, 0)),
             ('TopView', FreeCAD.Vector(0, 0, -1)),
+            ('IsoView', FreeCAD.Vector(1, -1, 1)),
         ]
-        if not dense:
-            directions.append(('IsoView', FreeCAD.Vector(1, -1, 1)))
 
         views = {}
         for name, direction in directions:
@@ -1854,9 +1851,39 @@ def create_drawing(shape, part_type, params, output_dir,
         if section_faces:
             measurements['FrontView'] = _section_measure(section_faces)
 
+        # Whether to give the orthographic views the isometric's column
+        # is decided by trying it, not by counting dimensions.
+        #
+        # Counting was the obvious rule and it was wrong: the merged
+        # column is WIDER, not taller, so it only helps a part whose
+        # scale is limited by its width. A stepped shaft is 25 across and
+        # 105 long - deep enough in dimensions to trip any threshold, and
+        # it gains nothing at all from the extra width. Measured: the
+        # shaft and the flanged shaft both stay at 1:1.5 either way,
+        # while a wide flat plate goes from 1:2 to 1:1.5.
+        #
+        # So the isometric is kept unless dropping it genuinely buys a
+        # bigger drawing.
+        if dense is None:
+            trial = {name: _layout_cells(measurements, bool(table_rows),
+                                         margins, dense=option)
+                     for name, option in (('normal', False), ('dense', True))}
+            normal_scale, _ = _fit_scale(measurements, trial['normal'], margins)
+            dense_scale, _ = _fit_scale(measurements, trial['dense'], margins)
+            dense = dense_scale > normal_scale * 1.001
+
         cells = _layout_cells(measurements, with_table=bool(table_rows),
                               margins=margins, dense=dense)
         scale, scale_label = _fit_scale(measurements, cells, margins)
+
+        # A dropped isometric is dropped from everything downstream, not
+        # merely left out of the layout - it must not be placed, measured
+        # against, or scaled.
+        if dense:
+            views.pop('IsoView', None)
+            measurements.pop('IsoView', None)
+            projected.pop('IsoView', None)
+            directions = [item for item in directions if item[0] != 'IsoView']
 
         # Isometric fits its own cell, but never larger than the views it
         # illustrates - a pictorial drawn bigger than the dimensioned

@@ -153,6 +153,7 @@ CATALOG = {
         'label': 'Spacer / Washer',
         'category': 'Fasteners',
         'factory': 'lib_fasteners:create_washer',
+        'dimensions': 'drawing_schemes:dimension_spacer',
         'sharp': False,
         'drawing': True,
         'section': True,
@@ -166,6 +167,7 @@ CATALOG = {
         'label': 'Shaft with Flange',
         'category': 'Shafts & Flanges',
         'factory': 'lib_fasteners:create_flanged_shaft',
+        'dimensions': 'drawing_schemes:dimension_flanged_shaft',
         'sharp': False,
         'drawing': True,
         'params': [
@@ -186,6 +188,7 @@ CATALOG = {
         'deflection': (0.05, 0.3),
         'drawing': True,
         'fits': {'step1_diameter': 'k6', 'step2_diameter': 'h6', 'step3_diameter': 'k6'},
+        'dimensions': 'drawing_schemes:dimension_stepped_shaft',
         'params': [
             # Steps run from the z=0 end upward. A diameter of 0 ends the
             # shaft, which is how a flat array carries a variable number
@@ -217,6 +220,7 @@ CATALOG = {
         'label': 'Deep Groove Ball Bearing (DIN 625)',
         'category': 'Shafts & Flanges',
         'factory': 'lib_bearings:create_ball_bearing',
+        'dimensions': 'drawing_schemes:dimension_ball_bearing',
         'derive': 'standards:derive_ball_bearing',
         'sharp': True,
         'deflection': (0.02, 0.15),
