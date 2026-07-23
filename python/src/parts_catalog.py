@@ -192,6 +192,7 @@ CATALOG = {
         'drawing': True,
         'fits': {'step1_diameter': 'k6', 'step2_diameter': 'h6', 'step3_diameter': 'k6'},
         'dimensions': 'drawing_schemes:dimension_stepped_shaft',
+        'data_table': 'standards:shaft_drawing_data',
         'params': [
             # Steps run from the z=0 end upward. A diameter of 0 ends the
             # shaft, which is how a flat array carries a variable number

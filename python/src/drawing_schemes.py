@@ -320,26 +320,23 @@ def dimension_stepped_shaft(values, fits=None):
                            v=starts[index] + length / 2.0,
                            text=text))
 
-    # The keyway is what the shaft transmits through, so it is dimensioned
-    # rather than left to the general tolerance.
+    # The keyway and the retaining groove keep their POSITION on the view
+    # - a keyway length here, a groove centre there - but their SIZE goes
+    # to the feature table now. On a shaft with a keyed step next to a
+    # grooved one, "8 x 4 DIN 6885" and "d19 x 1.35 DIN 471" were two
+    # 25 mm strings leadered into the same crowded middle third, piled on
+    # top of the step diameters. Where a feature IS belongs on the view;
+    # what it IS belongs in the table, exactly as a gear's tooth form
+    # does.
     keyway = values.get('keyway')
     if keyway:
         index = int(keyway['step']) - 1
-        dia, length = steps[index]
+        _dia, length = steps[index]
         centre = starts[index] + length / 2.0
         half = keyway['length'] / 2.0
         scheme.append(linear('FrontView', 'v', centre - half, centre + half,
                              edge='right'))
-        scheme.append(note(
-            'FrontView',
-            u=axis_u + dia / 2.0,
-            v=centre - half,
-            text=(f"{format_value(keyway['width'])} × "
-                  f"{format_value(keyway['depth'])} DIN 6885"),
-            towards=(-1.0, 1.0)))
 
-    # DIN 471 groove: the ring that holds the bearing on cannot be cut to
-    # a general tolerance either.
     groove = values.get('retaining_groove')
     if groove:
         index = int(groove['step']) - 1
@@ -347,17 +344,11 @@ def dimension_stepped_shaft(values, fits=None):
         width = groove['groove_width']
         centre = starts[index] + length - 2.0 * width
         scheme.append(linear('FrontView', 'v', 0.0, centre, edge='right'))
-        scheme.append(diameter_note_for_groove(groove, axis_u, centre))
 
     if values.get('end_chamfer'):
         scheme.append(note('FrontView', u=axis_u + steps[0][0] / 2.0, v=0.0,
                            text=chamfer_callout(values['end_chamfer']),
                            towards=(1.0, 1.0)))
-
-    if values.get('centre_holes'):
-        scheme.append(note('FrontView', u=axis_u, v=total,
-                           text='DIN 332 - A, BOTH ENDS',
-                           towards=(1.0, -1.0)))
 
     # The axial view carries the one diameter that is a real circle on it
     # and is worth restating: the largest.

@@ -1404,6 +1404,47 @@ def v_belt_drawing_data(values):
     ] + keyway_rows(values)
 
 
+def shaft_drawing_data(values):
+    """
+    A stepped shaft's feature table.
+
+    The keyway, the retaining groove and the centre holes were each a
+    leader into the middle of the shaft, where on a shaft with a keyed
+    step next to a grooved one they piled up on the diameters. Their SIZE
+    goes here; their POSITION stays on the view, which is where a
+    location dimension belongs.
+
+    The keyway depth is quoted as (d - t1), the distance from the slot
+    floor to the far side of the shaft, because that is what a
+    micrometer can reach over the finished part - t1 measured from the
+    surface cannot, the same reason the hub keyway is quoted over the
+    bore.
+    """
+    rows = []
+
+    keyway = values.get('keyway')
+    if keyway:
+        step_index = int(keyway['step']) - 1
+        steps = values.get('steps') or []
+        over_back = ''
+        if 0 <= step_index < len(steps):
+            shaft_diameter = steps[step_index][0]
+            over_back = f", {shaft_diameter - keyway['depth']:g} over back"
+        rows.append(('Keyway',
+                     f"{keyway['width']:g} P9{over_back} DIN 6885"))
+
+    groove = values.get('retaining_groove')
+    if groove:
+        rows.append(('Retaining ring',
+                     f"⌀{groove['groove_diameter']:g} × "
+                     f"{groove['groove_width']:g} DIN 471"))
+
+    if values.get('centre_holes'):
+        rows.append(('Centres', 'DIN 332-A, both ends'))
+
+    return rows
+
+
 def bearing_drawing_data(values):
     """A bearing's data table: the mounting dimensions plus its internals."""
     bearing = ball_bearing(str(values['designation']).strip())

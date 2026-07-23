@@ -2785,14 +2785,35 @@ def test_shaft_scheme_states_what_a_turner_needs():
         if wanted not in notes:
             raise AssertionError(f"{wanted!r} is not on the sheet: {notes}")
 
-    # And the two standard features, at the sizes the standards give.
+    # The two standard features and the centres are in the FEATURE TABLE
+    # now, not leadered onto the view - their size is table business,
+    # like a gear's tooth form, and as leaders they piled up in the
+    # crowded middle of the shaft. Their POSITION stays on the view.
+    table = dict(standards.shaft_drawing_data(values))
     key = standards.parallel_key(values['step2_diameter'])
-    if f"{ds.format_value(key['width'])} × {ds.format_value(key['shaft_depth'])}" not in notes:
-        raise AssertionError(f"no DIN 6885 keyway callout in: {notes}")
-    if 'DIN 471' not in notes:
-        raise AssertionError(f"no DIN 471 groove callout in: {notes}")
-    if 'DIN 332' not in notes:
-        raise AssertionError(f"no DIN 332 centre hole note in: {notes}")
+    keyway_row = table.get('Keyway', '')
+    if f"{ds.format_value(key['width'])} P9" not in keyway_row \
+            or 'DIN 6885' not in keyway_row:
+        raise AssertionError(f"no DIN 6885 keyway in the table: {table}")
+    if 'DIN 471' not in table.get('Retaining ring', ''):
+        raise AssertionError(f"no DIN 471 groove in the table: {table}")
+    if 'DIN 332' not in table.get('Centres', ''):
+        raise AssertionError(f"no DIN 332 centres in the table: {table}")
+
+    # And those callouts must NOT still be leadered onto the view, or the
+    # move bought nothing and the middle is crowded again.
+    if 'DIN 6885' in notes or 'DIN 471' in notes:
+        raise AssertionError(
+            f"a feature callout is still a leader on the view: {notes}")
+
+    # But the keyway LENGTH and the groove POSITION are locations, so
+    # they stay on the view even though their sizes went to the table.
+    keyway = values.get('keyway')
+    right_dims = [item['end'] - item['start'] for item in scheme
+                  if item['kind'] == 'linear' and item['edge'] == 'right']
+    if keyway and not any(abs(d - keyway['length']) < 1e-6 for d in right_dims):
+        raise AssertionError(
+            f"the keyway length left the view along with its size: {right_dims}")
 
 
 def _glyph_width(char, size):
