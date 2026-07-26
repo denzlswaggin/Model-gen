@@ -1,10 +1,24 @@
 import sys
 import os
+import json
 
 from core_tools import export_model
 import parts_catalog
 import paths
 import lib_techdraw
+
+
+def _report(part_type, state, detail, fraction):
+    """Update the one-line progress file main_generator.poll_generation reads.
+    Best-effort: a failed write must never take down the generation itself."""
+    try:
+        path = paths.output(f"model_{part_type}.progress")
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as handle:
+            handle.write(f"{state}\t{detail}\t{fraction}")
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 if __name__ == '__main__':
@@ -21,13 +35,23 @@ if __name__ == '__main__':
         factory = parts_catalog.load_factory(spec)
         call_args, call_kwargs, named_values = parts_catalog.resolve_args(spec, raw_args)
 
+        _report(part_type, 'running', 'Building solid', 0.15)
         shape = factory(*call_args, **call_kwargs)
 
         # STL (+ STEP); mesh strategy and fineness are catalog flags now.
+        _report(part_type, 'running', 'Exporting model', 0.45)
         working_dir = paths.output_dir()
         output_file = export_model(shape, part_type, working_dir,
                                     sharp=spec.get('sharp'),
                                     deflection=parts_catalog.mesh_settings(spec))
+
+        # Sidecar with the model's physical properties, so labview_api.model_info
+        # can show mass/volume/bbox without relaunching FreeCAD.
+        bbox = shape.BoundBox
+        with open(paths.output(f"model_{part_type}.json"), 'w', encoding='utf-8') as info:
+            json.dump({'volume': shape.Volume,
+                       'bbox': [bbox.XLength, bbox.YLength, bbox.ZLength],
+                       'material': 'Steel'}, info)
 
         # Drawing (SVG + DXF) - best-effort, so a problem here can never take
         # down the part generation LabVIEW is waiting on. But no longer a silent
@@ -38,6 +62,7 @@ if __name__ == '__main__':
         # LabVIEW's 'drawing' arg) defaults on, so a two-input Node still works.
         wanted = os.environ.get('MODELGEN_DRAWING', '1') != '0'
         if spec.get('drawing') and wanted:
+            _report(part_type, 'running', 'Drawing', 0.6)
             try:
                 note_template = spec.get('thread_note')
                 table = spec.get('data_table')
@@ -71,10 +96,17 @@ if __name__ == '__main__':
                       file=sys.stderr)
 
         # The bridge reads the model path from this stdout line.
+        _report(part_type, 'done', output_file, 1.0)
         print(output_file)
 
     except Exception as e:
         import traceback
         error_details = traceback.format_exc()
         print(f"ERROR: {str(e)} | Details: {error_details}", file=sys.stderr)
+        # Report the failure so an async poller stops waiting. part_type may be
+        # unset if argv parsing was what failed, hence the inner guard.
+        try:
+            _report(part_type, 'error', str(e), 1.0)
+        except Exception:
+            pass
         sys.exit(1)

@@ -2500,6 +2500,91 @@ def test_drawing_view_url_points_at_the_sheet():
         spec['drawing'] = was
 
 
+def test_labview_api_front_panel_extras():
+    """output_paths, preview, validate_field and model_info - the QoL queries,
+    all FreeCAD-free so the panel can call them without launching the worker."""
+    import labview_api
+
+    # output_paths: stl<TAB>step<TAB>svg<TAB>dxf; drawings off -> svg/dxf blank.
+    cols = labview_api.query('output_paths', 'spur_gear').split('\t')
+    if len(cols) != 4:
+        raise AssertionError(f"expected 4 columns, got {cols!r}")
+    if not cols[0].endswith('model_spur_gear.stl') or not cols[1].endswith('model_spur_gear.step'):
+        raise AssertionError(f"model paths wrong: {cols!r}")
+    if not cols[2].endswith('drawing_spur_gear.svg') or not cols[3].endswith('drawing_spur_gear.dxf'):
+        raise AssertionError(f"drawing paths wrong: {cols!r}")
+    spec = parts_catalog.get_part('spur_gear')
+    was = spec['drawing']
+    try:
+        spec['drawing'] = False
+        off = labview_api.query('output_paths', 'spur_gear').split('\t')
+        if not off[0].endswith('.stl') or off[2] != '' or off[3] != '':
+            raise AssertionError(f"drawings off should blank svg/dxf only: {off!r}")
+    finally:
+        spec['drawing'] = was
+
+    # preview: a data_table part returns label<TAB>value rows; one without -> ''.
+    hg = parts_catalog.get_part('helical_gear')
+    hg_defaults = '\n'.join(str(p['default']) for p in hg['params'])
+    pv = labview_api.query('preview', 'helical_gear', hg_defaults)
+    if not pv or any(r.count('\t') != 1 for r in pv.split('\n')):
+        raise AssertionError(f"helical gear preview should be label<TAB>value rows: {pv!r}")
+    if labview_api.query('preview', 'hex_bolt', 'M8\n30') != '':
+        raise AssertionError("hex_bolt has no data_table, preview should be empty")
+
+    # validate_field: valid -> '-1' + empty; a bad enum flags its row index.
+    ok_row, ok_msg = labview_api.query('validate_field', 'hex_bolt', 'M8\n30').split('\t')
+    if ok_row != '-1' or ok_msg != '':
+        raise AssertionError(f"valid input should be '-1<TAB>', got {ok_row!r},{ok_msg!r}")
+    bad_row, bad_msg = labview_api.query('validate_field', 'hex_bolt', 'M3\n30').split('\t', 1)
+    if bad_row != '0' or not bad_msg:
+        raise AssertionError(f"bad thread size should flag row 0, got {bad_row!r},{bad_msg!r}")
+
+    # model_info: no sidecar -> empty; formatter turns raw facts into 4 rows.
+    if labview_api.query('model_info', 'a_part_never_generated') != '':
+        raise AssertionError("model_info with no sidecar should be empty")
+    rows = labview_api._model_info_rows(
+        {'volume': 40000.0, 'bbox': [55.3, 55.3, 22.0], 'material': 'Steel'})
+    if [r[0] for r in rows] != ['Bounding box', 'Volume', 'Mass', 'Material']:
+        raise AssertionError(f"model_info rows wrong: {rows!r}")
+
+
+def test_async_generation_control_is_stateless():
+    """start/poll/cancel talk only through files, so they survive LabVIEW
+    opening and closing its Python session between calls. This checks the
+    poll/cancel contract without launching FreeCAD."""
+    import main_generator as mg
+    import paths
+
+    part = 'zzz_async_probe'
+    progress = paths.output(f"model_{part}.progress")
+    pid = paths.output(f"model_{part}.pid")
+    for path in (progress, pid):
+        if os.path.isfile(path):
+            os.remove(path)
+    try:
+        # Nothing running -> idle, and cancel is a no-op.
+        if not mg.poll_generation(part).startswith('idle'):
+            raise AssertionError("no progress file should read as idle")
+        if mg.cancel_generation(part) != 'idle':
+            raise AssertionError("cancel with no pid should be idle")
+
+        # A running line round-trips through poll verbatim.
+        mg._write_atomic(progress, 'running\tDrawing\t0.6')
+        if mg.poll_generation(part).split('\t') != ['running', 'Drawing', '0.6']:
+            raise AssertionError(f"running line garbled: {mg.poll_generation(part)!r}")
+
+        # A done line carries the model path in its detail column.
+        mg._write_atomic(progress, 'done\tC:/x/model_zzz.stl\t1.0')
+        state, detail, _ = mg.poll_generation(part).split('\t')
+        if state != 'done' or not detail.endswith('model_zzz.stl'):
+            raise AssertionError(f"done line lost the path: {mg.poll_generation(part)!r}")
+    finally:
+        for path in (progress, pid):
+            if os.path.isfile(path):
+                os.remove(path)
+
+
 def test_every_drawing_part_actually_draws():
     """
     Every part flagged 'drawing' must produce both files. The flag was
@@ -4822,6 +4907,8 @@ CATALOG_TESTS = [
     test_schemes_module_is_freecad_free,
     test_drawing_can_be_switched_off,
     test_drawing_view_url_points_at_the_sheet,
+    test_labview_api_front_panel_extras,
+    test_async_generation_control_is_stateless,
     test_mass_needs_a_known_material,
     test_keyed_parts_state_their_keyway,
     test_solid_shafts_are_not_sectioned,

@@ -9,6 +9,14 @@ result back.
 
 import subprocess
 import os
+import sys
+
+# LabVIEW loads this module by file path, which does not guarantee its own
+# directory is on sys.path - without this the 'import paths' below fails.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import paths
 
 # FreeCAD's 64-bit interpreter. MODELGEN_FREECAD_PYTHON wins (a different
 # install needs no edit here), then these usual Windows install locations.
@@ -73,3 +81,91 @@ def generate_model(part_type, args, drawing=True):
         return f"ERROR: {error_msg}"
     except OSError as e:
         return f"ERROR: could not start {FREECAD_PYTHON}: {e}"
+
+
+# --------------------------------------------------------------------------
+# Asynchronous generation: launch, poll, cancel.
+#
+# All three are STATELESS - they talk to the running job through files in the
+# output dir (a one-line .progress the worker updates, a .pid for the kill), so
+# they keep working even though LabVIEW opens and closes its Python session
+# between calls and the launched process outlives any of them. No handle to
+# hold, so nothing to lose. Poll every UI loop iteration for a live progress
+# bar; Cancel kills the FreeCAD process tree a blocking subprocess.run couldn't.
+# --------------------------------------------------------------------------
+
+def _write_atomic(path, text):
+    """Replace a file's contents in one step, so a concurrent poll never reads
+    a half-written progress line."""
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def start_generation(part_type, args, drawing=True):
+    """Launch the worker WITHOUT blocking. Returns '' once launched, or an
+    'ERROR: ' string. Then poll_generation(part_type) each UI iteration, and
+    cancel_generation(part_type) to stop it."""
+    if not os.path.isfile(FREECAD_PYTHON):
+        return (f"ERROR: FreeCAD's Python was not found at {FREECAD_PYTHON}. "
+                f"Set the MODELGEN_FREECAD_PYTHON environment variable to "
+                f"its bin\\python.exe.")
+
+    worker_script = os.path.join(_HERE, 'freecad_worker.py')
+    cmd = [FREECAD_PYTHON, worker_script, str(part_type)] + list(args)
+    env = dict(os.environ)
+    env['MODELGEN_DRAWING'] = '1' if drawing else '0'
+
+    # Stamp progress before launch so an instant poll never sees the stale
+    # 'done' from a previous run of the same part.
+    _write_atomic(paths.output(f"model_{part_type}.progress"),
+                  'running\tStarting\t0.02')
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env=env)
+    except OSError as error:
+        return f"ERROR: could not start {FREECAD_PYTHON}: {error}"
+    with open(paths.output(f"model_{part_type}.pid"), 'w') as handle:
+        handle.write(str(proc.pid))
+    return ''
+
+
+def poll_generation(part_type):
+    """Status as 'state<TAB>detail<TAB>fraction'. state is one of
+    running | done | error | cancelled | idle; on done, detail is the model
+    path. Non-blocking - safe to call every UI loop iteration."""
+    progress = paths.output(f"model_{part_type}.progress")
+    if not os.path.isfile(progress):
+        return 'idle\t\t0'
+    try:
+        with open(progress, encoding='utf-8') as handle:
+            line = handle.read().strip()
+    except OSError:
+        return 'running\t\t0'      # caught mid-write; poll again next iteration
+    return line or 'running\t\t0'
+
+
+def cancel_generation(part_type):
+    """Kill a running generation and its FreeCAD child tree. Returns
+    'cancelled', or 'idle' if nothing was running."""
+    pid_file = paths.output(f"model_{part_type}.pid")
+    if not os.path.isfile(pid_file):
+        return 'idle'
+    try:
+        with open(pid_file) as handle:
+            pid = int(handle.read().strip())
+    except (OSError, ValueError):
+        return 'idle'
+    try:
+        if os.name == 'nt':
+            # /T kills the FreeCAD child too; /F forces it.
+            subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'],
+                           capture_output=True)
+        else:
+            os.kill(pid, 15)
+    except Exception:
+        pass
+    _write_atomic(paths.output(f"model_{part_type}.progress"),
+                  'cancelled\tCancelled\t1.0')
+    return 'cancelled'
