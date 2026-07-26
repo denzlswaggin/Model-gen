@@ -364,9 +364,86 @@ def _arrowhead(x, y, dx, dy, size=2.0):
             f'fill="#000000" stroke="none" />')
 
 
-def _dim_text(x, y, text, anchor='middle', rotate=None):
+# White space kept around a label when the drawing is masked out from
+# behind it. Small: the point is to break the line, not to punch a hole.
+TEXT_MASK_PAD = 0.35
+
+
+def _text_mask(x, y, text, size, anchor='middle', rotate=None, pad=TEXT_MASK_PAD):
+    """
+    An opaque patch the size of 'text', to be painted just before it.
+
+    This is how a drawing is meant to handle a line running behind a
+    number: the LINE gives way, not the number. ISO 129 has dimension
+    text sit in a break in its own dimension line, and every CAD package
+    extends the same idea to whatever else happens to pass underneath.
+
+    Moving the text instead only works when there is somewhere better to
+    put it, and often there is not - a bore diameter belongs at the bore,
+    which on a sectioned part is exactly where the geometry is densest.
+    Chasing those labels around the sheet trades a legible number in the
+    right place for a legible number in the wrong one.
+
+    Sized from the shared metric in drawing_schemes, so the patch and the
+    collision test measure the same string the same way.
+    """
+    width = drawing_schemes.text_width(text, size)
+    if anchor == 'middle':
+        left = x - width / 2.0
+    elif anchor == 'end':
+        left = x - width
+    else:
+        left = x
     transform = f' transform="rotate({rotate:g},{x:.3f},{y:.3f})"' if rotate else ''
-    return (f'<text x="{x:.3f}" y="{y:.3f}" font-family="Arial" '
+    return (f'<rect x="{left - pad:.3f}" y="{y - size - pad:.3f}" '
+            f'width="{width + 2 * pad:.3f}" height="{size + 2 * pad:.3f}" '
+            f'fill="#ffffff" stroke="none"{transform} />')
+
+
+# A masking rect and the label it belongs to, as _text_mask and
+# _dim_text emit them. Matched so both can be lifted out together and
+# re-laid over the strokes - see _text_over_strokes.
+_MASK_OR_LABEL = re.compile(
+    r'<rect [^>]*fill="#ffffff"[^>]*stroke="none"[^>]*/>'
+    r'|<text [^>]*>[^<]*</text>')
+
+
+def _text_over_strokes(fragment):
+    """
+    Move every label in a view's annotation to the end of it.
+
+    The mask only clears what is painted BEFORE a label, and geometry
+    always is - it goes down in its own group first. Dimension strokes do
+    not: they are emitted per dimension, interleaved with the text, so
+    the leader belonging to the seventh dimension lands on top of the
+    third one's number. Measured across the sheets, ten labels were
+    struck this way - three on the stepped shaft, and the datum letter on
+    every geared part.
+
+    No amount of masking fixes that, because the stroke is simply later.
+    So the strokes are laid down first and the labels go over all of
+    them, which is the order a draughtsman works in anyway.
+
+    Relative order among the labels is preserved, so each mask still sits
+    directly under its own text and cannot swallow the previous one -
+    and in any case the pair detector holds neighbouring labels a
+    millimetre apart, against a mask that reaches 0.35 mm past its text.
+    """
+    moved = []
+
+    def lift(match):
+        moved.append(match.group(0))
+        return ''
+
+    return _MASK_OR_LABEL.sub(lift, fragment) + ''.join(moved)
+
+
+def _dim_text(x, y, text, anchor='middle', rotate=None, mask=True):
+    transform = f' transform="rotate({rotate:g},{x:.3f},{y:.3f})"' if rotate else ''
+    patch = (_text_mask(x, y, text, DIM_TEXT_SIZE, anchor, rotate)
+             if mask and text.strip() else '')
+    return (patch
+            + f'<text x="{x:.3f}" y="{y:.3f}" font-family="Arial" '
             f'font-size="{DIM_TEXT_SIZE}" fill="#000000" '
             f'text-anchor="{anchor}"{transform}>{_escape(text)}</text>')
 
@@ -1061,8 +1138,14 @@ def _surface_finish(x, y, ra, machined=True, text_size=2.5, mirror=False):
     left_x, left_y = x - way * 3.0 * s, y - 5.2 * s
     right_x, right_y = x + way * 6.0 * s, y - 10.4 * s
 
+    # The class is not decoration: it is how the mark can be found again.
+    # The test that keeps these symbols out of the bore used to locate one
+    # by looking for its "Ra" text within 400 characters of a four-point
+    # path, and that adjacency stopped being true the moment labels were
+    # re-laid over the strokes. Naming the thing beats guessing at it.
     parts = [f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
-             f'<path d="M {left_x:.2f},{left_y:.2f} L {apex_x:.2f},{apex_y:.2f} '
+             f'<path class="finish-mark" '
+             f'd="M {left_x:.2f},{left_y:.2f} L {apex_x:.2f},{apex_y:.2f} '
              f'L {right_x:.2f},{right_y:.2f} L {right_x + tail:.2f},{right_y:.2f}" />']
     if machined:
         # The bar closes the V into a triangle: material removal REQUIRED,
@@ -1075,11 +1158,15 @@ def _surface_finish(x, y, ra, machined=True, text_size=2.5, mirror=False):
     # Sat on the tail, reading from its start, as ISO 1302 places it.
     # A mirrored mark's tail runs left, so its label hangs off the far
     # end of it and is anchored there.
-    anchor = ' text-anchor="end"' if mirror else ''
+    anchor = 'end' if mirror else 'start'
+    label_x = right_x + way * 0.6 * s
+    label_y = right_y - 0.8 * s
+    attr = f' text-anchor="{anchor}"' if mirror else ''
+    parts.append(_text_mask(label_x, label_y, label, text_size, anchor))
     parts.append(
-        f'<text x="{right_x + way * 0.6 * s:.2f}" y="{right_y - 0.8 * s:.2f}" '
+        f'<text x="{label_x:.2f}" y="{label_y:.2f}" '
         f'font-family="Arial" font-size="{text_size:.2f}" fill="#000000"'
-        f'{anchor}>{_escape(label)}</text>')
+        f'{attr}>{_escape(label)}</text>')
     return ''.join(parts)
 
 
@@ -1109,12 +1196,16 @@ def _datum_label(x, y, letter, size=1.0, downward=False):
         stem_end = y + 4.0 * s
         box_y = stem_end
 
+    # The lettered box is FILLED, not open: it is a symbol laid on the
+    # drawing, and an open one lets whatever it sits on run through the
+    # letter. Same reasoning as the mask behind a dimension value.
     return ''.join([
         f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">',
         f'<path d="M {x:.2f},{base_y:.2f} L {x:.2f},{stem_end:.2f}" />',
-        f'<rect x="{x - box / 2:.2f}" y="{box_y:.2f}" '
-        f'width="{box:.2f}" height="{box:.2f}" />',
         '</g>',
+        f'<rect x="{x - box / 2:.2f}" y="{box_y:.2f}" '
+        f'width="{box:.2f}" height="{box:.2f}" fill="#ffffff" '
+        f'stroke="#000000" stroke-width="{WIDTH_THIN}" />',
         f'<polygon points="{x:.2f},{y:.2f} '
         f'{x - 1.6 * s:.2f},{base_y:.2f} '
         f'{x + 1.6 * s:.2f},{base_y:.2f}" fill="#000000" stroke="none" />',
@@ -1135,7 +1226,9 @@ def _control_frame(x, y, characteristic, tolerance, datum, size=1.0):
     height = 5.0 * s
     cells = [2.0, 1.0, 1.0]
     widths = [5.0 * s, 10.0 * s, 5.0 * s]
-    parts = [f'<g fill="none" stroke="#000000" stroke-width="{WIDTH_THIN}">']
+    # Filled white for the same reason as the datum box - a control frame
+    # is a symbol on top of the drawing, not a window through it.
+    parts = [f'<g fill="#ffffff" stroke="#000000" stroke-width="{WIDTH_THIN}">']
     left = x
     for width in widths:
         parts.append(f'<rect x="{left:.2f}" y="{y:.2f}" '
@@ -1890,7 +1983,7 @@ def _svg_sheet(template_text, placed, lines, scale, scale_label,
                                 sectioned, front_width, projected_width,
                                 margin=margins.get(name), scheme=scheme)
         if dims:
-            body.append(f'<g>{dims}</g>')
+            body.append(f'<g>{_text_over_strokes(dims)}</g>')
 
     note_x, note_y, note_w, note_h = NOTE_BLOCK
     leading = 3.3
@@ -2136,8 +2229,18 @@ def create_drawing(shape, part_type, params, output_dir,
             view.X = cell_x + cell_w / 2.0
             view.Y = page_height_local - (cell_y + cell_h / 2.0)
             view.Scale = scale
-        doc.recompute()
 
+        # NO recompute here, deliberately. Setting .Scale marks every view
+        # dirty, and a recompute would re-run the whole hidden-line removal
+        # a SECOND time - which for a gear is the entire cost of the sheet
+        # (measured: helical gear 15.3s HLR, then 15.3s again here, half the
+        # generate). But X/Y/Scale "do nothing for these exports" exactly as
+        # the note above says: writeDXFPage exports at 1:1, viewPartAsSvg
+        # reads the geometry already computed by the recompute above, and we
+        # scale the SVG ourselves in _svg_sheet. Dropping this recompute
+        # leaves both the SVG and the DXF byte-for-byte identical. If a
+        # future caller actually saves the .FCStd, recompute there, not on
+        # the hot path every generate runs.
         base = os.path.join(output_dir, f"drawing_{part_type}")
         dxf_path = base + '.dxf'
         svg_path = base + '.svg'

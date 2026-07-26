@@ -21,6 +21,8 @@ LabVIEW's own Python 3.11 session with no external process.
 
 import os
 import sys
+import pathlib
+import urllib.parse
 
 # LabVIEW's Python Node loads a module by file path, which does NOT guarantee
 # that the file's own directory is on sys.path. Without this, 'import
@@ -178,6 +180,7 @@ def query(function, arg1='', arg2=''):
         'get_part_ui': lambda: get_part_ui(arg1),
         'validate': lambda: validate(arg1, arg2),
         'drawing_paths': lambda: drawing_paths(arg1),
+        'drawing_view': lambda: drawing_view(arg1),
         'part_count': lambda: str(part_count()),
         'catalog_version': lambda: str(catalog_version()),
     }
@@ -213,6 +216,42 @@ def drawing_paths(part_id):
     return _table([(base + '.svg', base + '.dxf')])
 
 
+def drawing_view(part_id):
+    """
+    A ready-to-navigate URL that shows this part's drawing INSIDE LabVIEW,
+    in a .NET WebBrowser control on the front panel - no external viewer.
+
+    Returns an empty string for a part with drawings switched off, so
+    LabVIEW can grey out the preview pane exactly as it greys out the Open
+    buttons - same test, no parsing.
+
+    The URL points at drawing_viewer.html, a fixed shell that lives beside
+    this module in src/, and carries the SVG's own file:// URL in the
+    fragment. The fragment - not a query string - because the WebBrowser
+    control is Internet Explorer, and IE drops a query off a file:// URL
+    and then fails to find the file at all. The shell just fits the sheet
+    to the pane on a neutral background.
+
+    The path is where the SVG WILL be written; generate the part first, the
+    same as drawing_paths(). If the file is missing the shell says so
+    rather than showing a broken image.
+
+    LabVIEW: wire this straight into the WebBrowser control's Navigate
+    method - one string in, nothing to parse. The control needs one HKCU
+    registry value set once before it will render SVG at all; see
+    docs/LABVIEW_DRAWING_PREVIEW.md.
+
+        query("drawing_view", "spur_gear")
+        -> file:///C:/.../src/drawing_viewer.html#file%3A%2F%2F%2F...svg
+    """
+    spec = parts_catalog.get_part(part_id)
+    if not spec.get('drawing'):
+        return ''
+    svg_uri = pathlib.Path(paths.output(f"drawing_{part_id}.svg")).as_uri()
+    viewer_uri = pathlib.Path(os.path.join(_HERE, 'drawing_viewer.html')).as_uri()
+    return viewer_uri + '#' + urllib.parse.quote(svg_uri, safe='')
+
+
 def part_count():
     """Total number of parts - handy for a status bar or a smoke test."""
     return sum(len(c['parts']) for c in _config()['categories'])
@@ -235,3 +274,5 @@ if __name__ == '__main__':
     print(repr(validate('hex_bolt', 'M8\n30')))
     print('--- validate("hex_bolt", "M3\\n30") ---')
     print(repr(validate('hex_bolt', 'M3\n30')))
+    print('\n--- drawing_view("spur_gear") ---')
+    print(drawing_view('spur_gear'))

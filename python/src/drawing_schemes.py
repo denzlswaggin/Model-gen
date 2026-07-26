@@ -72,6 +72,43 @@ def format_value(value):
     return text or '0'
 
 
+def glyph_width(char, size):
+    """
+    Rendered width of one character at 'size', in millimetres.
+
+    A flat 0.55 of the font size per character was the first cut and it
+    was too thin: it read the V-belt pulley's "⌀100 DATUM, 2× SPA"
+    narrower than it prints. The width of a string depends on WHICH
+    glyphs are in it - the diameter and multiplication signs and capitals
+    are wide, a dot or an 'i' is thin - so it is summed per character
+    against Arial's real proportions rather than averaged.
+
+    This lives here, in the FreeCAD-free module, because two callers need
+    the SAME answer: lib_techdraw sizes the mask it paints behind a label
+    with it, and test_parts decides whether two labels collide with it. A
+    mask narrower than the detector's box leaves geometry showing through
+    the ends of a word that the test has already called clear.
+    """
+    if char in '⌀×Ø%':
+        factor = 0.78
+    elif char in 'mwMW':
+        factor = 0.85
+    elif char.isupper():
+        factor = 0.70
+    elif char in 'il.,\'':
+        factor = 0.30
+    elif char == ' ':
+        factor = 0.30
+    else:
+        factor = 0.56
+    return factor * size
+
+
+def text_width(text, size):
+    """Width of a whole string at 'size', in millimetres."""
+    return sum(glyph_width(char, size) for char in text)
+
+
 def linear(view, axis, start, end, text=None, edge=None, ref=False):
     """
     A distance between two positions on one view.
@@ -384,15 +421,37 @@ def dimension_spacer(values, fits=None):
 
 def dimension_flanged_shaft(values, fits=None):
     """
-    Flange plus plain shaft: the two lengths chained, the two diameters
-    as leaders.
+    Flange plus plain shaft: the two lengths chained, the flange diameter
+    as a leader, the shaft diameter across the axis.
+
+    The SHAFT diameter is dimensioned rather than leadered because it is
+    the locating feature and so carries an ISO 286 class and a finish to
+    match; a leader with three things hanging off it says that badly.
+
+    It cannot go on the axial view, which was the obvious first choice
+    and is wrong here. TechDraw's Direction points from the part TOWARDS
+    the viewer, so the (0, 0, -1) axial view looks at this part from
+    UNDERNEATH - and the flange is the wider end, so it covers the shaft
+    completely. Measured: that view exposes exactly one circle, r=20.
+    There is no ⌀16 edge on it to anchor a diameter against.
+
+    A fitted surface takes a finish with it. A shaft held to h7 and left
+    on the general Ra 3.2 is a contradiction - that roughness is a
+    sizeable fraction of the tolerance band, so the surface cannot hold
+    the class it claims.
     """
+    import standards
+
+    fits = fits or {}
     flange_thickness = 2.0          # lib_fasteners.FLANGE_THICKNESS
     flange_diameter = values['flange_radius'] * 2.0
     shaft_diameter = values['shaft_radius'] * 2.0
     shaft_height = values['shaft_height']
     total = flange_thickness + shaft_height
     axis_u = flange_diameter / 2.0
+
+    shaft_fit = fits.get('shaft_radius')
+    shaft_finish = standards.roughness('seat') if shaft_fit else None
 
     return validate([
         linear('FrontView', 'v', 0.0, flange_thickness),
@@ -402,9 +461,8 @@ def dimension_flanged_shaft(values, fits=None):
              v=flange_thickness / 2.0,
              text=DIAMETER + format_value(flange_diameter),
              towards=(1.0, 1.0)),
-        note('FrontView', u=axis_u + shaft_diameter / 2.0,
-             v=flange_thickness + shaft_height / 2.0,
-             text=DIAMETER + format_value(shaft_diameter)),
+        axial_diameter('FrontView', shaft_diameter, fit=shaft_fit,
+                       roughness=shaft_finish, edge='top'),
     ])
 
 

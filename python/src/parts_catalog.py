@@ -134,6 +134,7 @@ CATALOG = {
         'category': 'Fasteners',
         'factory': 'lib_fasteners:create_precision_shoulder_screw',
         'dimensions': 'drawing_schemes:dimension_precision_shoulder_screw',
+        'data_table': 'standards:shoulder_screw_drawing_data',
         'sharp': True,
         'drawing': True,
         'thread_note': 'M{d:g} - 6g',
@@ -181,6 +182,17 @@ CATALOG = {
         'dimensions': 'drawing_schemes:dimension_flanged_shaft',
         'sharp': False,
         'drawing': True,
+        # The shaft is the part's locating feature - it is what enters a
+        # bore, a bearing or a bush - so it cannot fall back on the
+        # general tolerance. ISO 2768-m at 16 mm is +/-0.2, which is
+        # wider than most bearing seats are allowed to move in total; a
+        # shaft made anywhere in that band is not a shaft anybody can fit.
+        #
+        # h7 rather than a tighter class because this is a GENERIC shaft:
+        # h7 is the unit-shaft basis, so a designer picking the mating
+        # bore (H7 clearance, K7 transition, P7 press) gets whichever fit
+        # they want without this part having to know which.
+        'fits': {'shaft_radius': 'h7'},
         'params': [
             _f('flange_radius', 'Flange radius', 20.0),
             _f('shaft_radius', 'Shaft radius', 8.0),

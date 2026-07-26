@@ -1445,6 +1445,53 @@ def shaft_drawing_data(values):
     return rows
 
 
+def shoulder_screw_drawing_data(values):
+    """
+    A shoulder screw's feature table.
+
+    Five parameters shape this part and never reached the sheet: both
+    undercuts, the undercut radius, the end chamfer and the socket depth.
+    All are modelled, so a shop working from the drawing alone had to
+    invent them - and an undercut is not a detail, it is what lets the
+    shoulder run right up to the head without a fillet fouling the
+    bearing face.
+
+    They go in a table rather than on the views because the part is
+    36 mm long and drawn at 2:1 in a single column: five more leaders
+    into that space is how a drawing becomes unreadable while gaining
+    information. Size in the table, position on the view - the same split
+    the stepped shaft uses.
+
+    The dimensions come from the PARAMETERS, not from ISO 7379's table.
+    A reference to the standard would be a lie the moment somebody
+    changes a default, and these are all editable.
+    """
+    rows = [('Standard', 'ISO 7379')]
+
+    socket = values.get('s')
+    depth = values.get('t')
+    if socket and depth:
+        rows.append(('Hex socket',
+                     f"{socket:g} A/F × {depth:g} deep"))
+
+    g1, r1 = values.get('g1'), values.get('r1')
+    if g1:
+        under_head = f"{g1:g} wide"
+        if r1:
+            under_head += f", R{r1:g}"
+        rows.append(('Undercut under head', under_head))
+
+    g2 = values.get('g2')
+    if g2:
+        rows.append(('Thread undercut', f"{g2:g} long"))
+
+    chamfer = values.get('chamf')
+    if chamfer:
+        rows.append(('Thread end chamfer', f"{chamfer:g} × 45°"))
+
+    return rows
+
+
 def bearing_drawing_data(values):
     """A bearing's data table: the mounting dimensions plus its internals."""
     bearing = ball_bearing(str(values['designation']).strip())

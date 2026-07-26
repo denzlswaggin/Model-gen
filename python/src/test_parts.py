@@ -1920,7 +1920,8 @@ def test_annotation_stays_out_of_the_title_block():
             for match in re.finditer(r'Ra ([\d.]+)</text>', svg):
                 pass
             for match in re.finditer(
-                    r'<path d="M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+) '
+                    r'<path (?:class="[^"]*" )?'
+                    r'd="M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+) '
                     r'L ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+)" />', svg):
                 xs = [float(match.group(i)) for i in (1, 3, 5, 7)]
                 ys = [float(match.group(i)) for i in (2, 4, 6, 8)]
@@ -2156,9 +2157,14 @@ def test_roughness_symbols_are_in_proportion():
     try:
         written, svg = _drawing_for('spur_gear', output)
 
+        # Keyed off the 'finish-mark' class rather than the bare shape of
+        # a four-point path: any other four-point path on the sheet is
+        # not a roughness symbol, and matching one would compare a label
+        # against the wrong thing.
         symbols = []
         for match in re.finditer(
-                r'<path d="M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+) '
+                r'<path class="finish-mark" '
+                r'd="M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+) '
                 r'L ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+)" />', svg):
             xs = [float(match.group(i)) for i in (1, 3, 5, 7)]
             ys = [float(match.group(i)) for i in (2, 4, 6, 8)]
@@ -2226,7 +2232,8 @@ def test_no_floating_marks_in_the_notes_box():
             written, svg = _drawing_for(part_id, output)
 
             for match in re.finditer(
-                    r'<path d="M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+) '
+                    r'<path (?:class="[^"]*" )?'
+                    r'd="M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+) '
                     r'L ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+)" />', svg):
                 ys = [float(match.group(i)) for i in (2, 4, 6, 8)]
                 xs = [float(match.group(i)) for i in (1, 3, 5, 7)]
@@ -2453,6 +2460,42 @@ def test_drawing_can_be_switched_off():
         spec['drawing'] = False
         if labview_api.query('drawing_paths', 'spur_gear') != '':
             raise AssertionError("a part with drawings off still reported paths")
+    finally:
+        spec['drawing'] = was
+
+
+def test_drawing_view_url_points_at_the_sheet():
+    """
+    The in-panel preview URL must be a viewer shell with the SVG's own
+    file:// URL in the FRAGMENT - a query string would make Internet
+    Explorer, which is what the WebBrowser control is, drop it and fail to
+    find the file. And an unencoded fragment loses the nested URL's slashes.
+    """
+    import labview_api
+    import urllib.parse
+
+    url = labview_api.query('drawing_view', 'spur_gear')
+    base, sep, fragment = url.partition('#')
+    if sep != '#':
+        raise AssertionError(f"no fragment carrying the SVG: {url!r}")
+    if not base.startswith('file:///') or not base.endswith('drawing_viewer.html'):
+        raise AssertionError(f"base is not the viewer shell: {base!r}")
+    # The fragment must be percent-encoded: a raw file:// URL here would put
+    # bare '/' and ':' in the fragment and the shell could not rebuild it.
+    if '/' in fragment or fragment.startswith('file:'):
+        raise AssertionError(f"fragment is not encoded: {fragment!r}")
+    svg = urllib.parse.unquote(fragment)
+    if not svg.startswith('file:///') or not svg.endswith('drawing_spur_gear.svg'):
+        raise AssertionError(f"fragment does not decode to the SVG: {svg!r}")
+
+    # Drawings off -> empty, so LabVIEW greys the preview pane out, same as
+    # it does the Open buttons off drawing_paths().
+    spec = parts_catalog.get_part('spur_gear')
+    was = spec['drawing']
+    try:
+        spec['drawing'] = False
+        if labview_api.query('drawing_view', 'spur_gear') != '':
+            raise AssertionError("a part with drawings off still returned a URL")
     finally:
         spec['drawing'] = was
 
@@ -2823,28 +2866,15 @@ def _glyph_width(char, size):
     """
     Rendered width of one character at 'size', in millimetres.
 
-    A flat 0.55 of the font size per character was the first cut and it
-    was too thin: it read the V-belt pulley's "⌀100 DATUM, 2× SPA"
-    narrower than it prints, so the detector said the note cleared the
-    dimensions next to it when a human could see it did not. The width
-    of a string depends on WHICH glyphs are in it - the diameter and
-    multiplication signs and capitals are wide, a dot or an 'i' is thin -
-    so it is summed per character against Arial's real proportions rather
-    than averaged.
+    Delegates to drawing_schemes, which is where the metric now lives so
+    that this detector and the white mask lib_techdraw paints behind a
+    label are measuring the same string the same way. Two copies of a
+    table like this drift, and the failure is silent in the worst
+    direction: a mask narrower than the box the test checks leaves
+    geometry showing through the ends of a word the test has passed.
     """
-    if char in '⌀×Ø%':
-        factor = 0.78
-    elif char in 'mwMW':
-        factor = 0.85
-    elif char.isupper():
-        factor = 0.70
-    elif char in 'il.,\'':
-        factor = 0.30
-    elif char == ' ':
-        factor = 0.30
-    else:
-        factor = 0.56
-    return factor * size
+    import drawing_schemes
+    return drawing_schemes.glyph_width(char, size)
 
 
 def _text_boxes(svg, above_y=150.0):
@@ -2968,6 +2998,387 @@ def test_no_two_annotations_are_printed_on_top_of_each_other():
             os.rmdir(output)
 
 
+_SVG_NUM = r'[-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?'
+
+
+def _svg_numbers(text):
+    import re
+    return [float(n) for n in re.findall(_SVG_NUM, text)]
+
+
+def _geometry_groups(svg):
+    """
+    (transform, inner) for each group holding projected part geometry.
+
+    The geometry is the only thing on the sheet drawn inside a
+    translate+scale group - dimensions are emitted in page units
+    deliberately, so their text keeps its size whatever the drawing
+    scale is. That makes the transform a reliable way to tell the part
+    from the annotation without tagging anything.
+    """
+    import re
+
+    out = []
+    pattern = r'<g transform="translate\(([^)]*)\)\s*scale\(([^)]*)\)">'
+    for match in re.finditer(pattern, svg):
+        tx, ty = _svg_numbers(match.group(1))[:2]
+        sx, sy = _svg_numbers(match.group(2))[:2]
+        depth, i = 1, match.end()
+        while depth and i < len(svg):
+            nxt = re.search(r'<g\b|</g>', svg[i:])
+            if not nxt:
+                break
+            depth += 1 if nxt.group(0) != '</g>' else -1
+            i += nxt.end()
+        out.append(((tx, ty, sx, sy), svg[match.end():i - 4]))
+    return out
+
+
+def _geometry_polylines(svg):
+    """Every projected edge on the sheet, as page-millimetre polylines."""
+    import re
+
+    lines = []
+    for (tx, ty, sx, sy), fragment in _geometry_groups(svg):
+        def page(x, y):
+            return (tx + x * sx, ty + y * sy)
+
+        def attr(text, name):
+            found = re.search(r'\b%s\s*=\s*"(%s)"' % (name, _SVG_NUM), text)
+            return float(found.group(1)) if found else None
+
+        for match in re.finditer(r'<(circle|ellipse|line|path|polyline|polygon)'
+                                 r'\s+([^/>]*)/?>', fragment):
+            kind, body = match.group(1), match.group(2)
+            if kind in ('circle', 'ellipse'):
+                cx, cy = attr(body, 'cx'), attr(body, 'cy')
+                if kind == 'circle':
+                    rx = ry = attr(body, 'r')
+                else:
+                    rx, ry = attr(body, 'rx'), attr(body, 'ry')
+                if None in (cx, cy, rx, ry):
+                    continue
+                steps = [i * math.pi / 24 for i in range(49)]
+                lines.append([page(cx + rx * math.cos(t), cy + ry * math.sin(t))
+                              for t in steps])
+            elif kind == 'line':
+                x1, y1 = attr(body, 'x1'), attr(body, 'y1')
+                x2, y2 = attr(body, 'x2'), attr(body, 'y2')
+                if None in (x1, y1, x2, y2):
+                    continue
+                lines.append([page(x1, y1), page(x2, y2)])
+            else:
+                source = re.search(r'\b(?:d|points)\s*=\s*"([^"]*)"', body)
+                if not source:
+                    continue
+                nums = _svg_numbers(source.group(1))
+                pts = [page(nums[i], nums[i + 1])
+                       for i in range(0, len(nums) - 1, 2)]
+                if len(pts) > 1:
+                    lines.append(pts)
+    return lines
+
+
+def _segment_enters(p, q, box):
+    """Does the segment p-q enter the rectangle (x0, y0, x1, y1)?"""
+    x0, y0, x1, y1 = box
+    for x, y in (p, q):
+        if x0 <= x <= x1 and y0 <= y <= y1:
+            return True
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    lo, hi = 0.0, 1.0
+    for num, den in ((p[0] - x0, -dx), (x1 - p[0], dx),
+                     (p[1] - y0, -dy), (y1 - p[1], dy)):
+        if den == 0:
+            if num < 0:
+                return False
+            continue
+        t = num / den
+        if den < 0:
+            lo = max(lo, t)
+        else:
+            hi = min(hi, t)
+        if lo > hi:
+            return False
+    return True
+
+
+def _mask_rects(svg):
+    """The opaque patches painted behind labels, as page-mm rectangles."""
+    import re
+
+    out = []
+    for match in re.finditer(r'<rect ([^>]*?)/?>', svg):
+        body = match.group(1)
+        if 'fill="#ffffff"' not in body:
+            continue
+
+        def value(name):
+            found = re.search(r'\b%s\s*=\s*"(%s)"' % (name, _SVG_NUM), body)
+            return float(found.group(1)) if found else None
+
+        x, y = value('x'), value('y')
+        w, h = value('width'), value('height')
+        if None in (x, y, w, h):
+            continue
+        out.append((x, y, x + w, y + h))
+    return out
+
+
+def test_text_on_the_drawing_is_masked_out_from_behind():
+    """
+    A label the geometry runs through must have the geometry cleared
+    from behind it.
+
+    The pair detector above compares text with text, which is only half
+    the sheet: the commonest way a number becomes unreadable is an edge
+    passing straight through it. Measured before this was addressed, 23
+    labels across 8 of the 16 sheets sat on geometry - every bore
+    callout and Ra mark on the four round transmission parts, and six on
+    the pillow block alone.
+
+    Moving those labels is mostly the wrong answer. A bore diameter
+    belongs at the bore, and on a sectioned part that is exactly where
+    the geometry is densest; relocating it buys a legible number in the
+    wrong place. So the drawing gives way instead, as ISO 129 already
+    has dimension text break its own dimension line.
+
+    The check is on the MASK, not on the absence of a collision, because
+    a collision is expected and fine. What is not fine is a collision
+    with nothing painted behind it.
+    """
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_masked')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        complaints = []
+        for part_id, spec in sorted(parts_catalog.CATALOG.items()):
+            if not spec.get('drawing'):
+                continue
+            raw = [str(p['default']) for p in spec['params']]
+            args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            table = spec.get('data_table')
+            dimensions = spec.get('dimensions')
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output,
+                table_rows=(parts_catalog.load_hook(table)(values)
+                            if table else None),
+                fits=spec.get('fits'), runout=spec.get('runout'),
+                section=spec.get('section', False),
+                hatch_limit=(parts_catalog.load_hook(spec['hatch_limit'])(values)
+                             if spec.get('hatch_limit') else None),
+                scheme=(parts_catalog.load_hook(dimensions)(
+                            values, spec.get('fits'))
+                        if dimensions else None))
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                svg = handle.read()
+
+            geometry = _geometry_polylines(svg)
+            masks = _mask_rects(svg)
+            for box in _text_boxes(svg):
+                rect, label = box[:4], box[4]
+                struck = any(
+                    _segment_enters(pts[i], pts[i + 1], rect)
+                    for pts in geometry for i in range(len(pts) - 1))
+                if not struck:
+                    continue
+                covered = any(
+                    m[0] <= rect[0] + 0.01 and m[1] <= rect[1] + 0.01
+                    and m[2] >= rect[2] - 0.01 and m[3] >= rect[3] - 0.01
+                    for m in masks)
+                if not covered:
+                    complaints.append(
+                        f"{part_id}: {label!r} sits on the geometry with "
+                        f"nothing masked out behind it")
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+
+        if complaints:
+            raise AssertionError(
+                f"{len(complaints)} unreadable label(s):\n  "
+                + '\n  '.join(complaints))
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def _annotation_strokes_after(svg, cut):
+    """
+    Annotation lines drawn after character offset 'cut'.
+
+    Strokes inside a scaled view group are part geometry, not
+    annotation, and are excluded - those are the mask's job. What is
+    left is dimension lines, extension lines, leaders and arrowheads,
+    which no mask can help with because they are simply painted later.
+    """
+    import re
+
+    spans = []
+    pattern = r'<g transform="translate\(([^)]*)\)\s*scale\(([^)]*)\)">'
+    for match in re.finditer(pattern, svg):
+        depth, i = 1, match.end()
+        while depth and i < len(svg):
+            nxt = re.search(r'<g\b|</g>', svg[i:])
+            if not nxt:
+                break
+            depth += 1 if nxt.group(0) != '</g>' else -1
+            i += nxt.end()
+        spans.append((match.start(), i))
+
+    strokes = []
+    for match in re.finditer(r'<(line|path|polygon|polyline)\s+([^/>]*)/?>', svg):
+        if match.start() < cut:
+            continue
+        if any(a <= match.start() < b for a, b in spans):
+            continue
+        kind, body = match.group(1), match.group(2)
+        if kind == 'line':
+            def value(name):
+                found = re.search(r'\b%s\s*=\s*"(%s)"' % (name, _SVG_NUM), body)
+                return float(found.group(1)) if found else None
+            x1, y1 = value('x1'), value('y1')
+            x2, y2 = value('x2'), value('y2')
+            if None in (x1, y1, x2, y2):
+                continue
+            strokes.append([(x1, y1), (x2, y2)])
+        else:
+            source = re.search(r'\b(?:d|points)\s*=\s*"([^"]*)"', body)
+            if not source:
+                continue
+            nums = _svg_numbers(source.group(1))
+            pts = [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
+            if len(pts) > 1:
+                strokes.append(pts)
+    return strokes
+
+
+def test_no_label_is_painted_over_by_a_later_dimension_line():
+    """
+    A label must be the last thing drawn where it sits.
+
+    Masking the geometry out from behind the text closes only half the
+    problem, because a mask clears what is painted BEFORE a label and
+    the geometry always is. Dimension strokes are not: they used to be
+    emitted per dimension, interleaved with the text, so the leader
+    belonging to one dimension came down on top of another's number.
+    Measured, ten labels were struck this way - three on the stepped
+    shaft, and the datum letter on every geared part.
+
+    That is invisible to both other detectors. The pair check compares
+    text with text; the mask check compares text with geometry. A
+    dimension line is neither.
+    """
+    import lib_techdraw
+
+    output = os.path.join(_HERE, '_test_order')
+    if not os.path.isdir(output):
+        os.makedirs(output)
+    try:
+        import re
+
+        complaints = []
+        for part_id, spec in sorted(parts_catalog.CATALOG.items()):
+            if not spec.get('drawing'):
+                continue
+            raw = [str(p['default']) for p in spec['params']]
+            args, kwargs, values = parts_catalog.resolve_args(spec, raw)
+            shape = parts_catalog.load_factory(spec)(*args, **kwargs)
+            table = spec.get('data_table')
+            dimensions = spec.get('dimensions')
+            written = lib_techdraw.create_drawing(
+                shape, part_id, values, output,
+                table_rows=(parts_catalog.load_hook(table)(values)
+                            if table else None),
+                fits=spec.get('fits'), runout=spec.get('runout'),
+                section=spec.get('section', False),
+                hatch_limit=(parts_catalog.load_hook(spec['hatch_limit'])(values)
+                             if spec.get('hatch_limit') else None),
+                scheme=(parts_catalog.load_hook(dimensions)(
+                            values, spec.get('fits'))
+                        if dimensions else None))
+            with open(written['svg'], 'r', encoding='utf-8') as handle:
+                svg = handle.read()
+
+            for match in re.finditer(r'<text ([^>]*)>([^<]*)</text>', svg):
+                label = match.group(2)
+                if not label.strip():
+                    continue
+                boxes = _text_boxes(match.group(0))
+                if not boxes:
+                    continue
+                rect = boxes[0][:4]
+                for pts in _annotation_strokes_after(svg, match.end()):
+                    if any(_segment_enters(pts[i], pts[i + 1], rect)
+                           for i in range(len(pts) - 1)):
+                        complaints.append(
+                            f"{part_id}: {label!r} is painted over by a "
+                            f"dimension line drawn after it")
+                        break
+
+            for kind in ('svg', 'dxf'):
+                os.remove(written[kind])
+
+        if complaints:
+            raise AssertionError(
+                f"{len(complaints)} over-painted label(s):\n  "
+                + '\n  '.join(complaints))
+    finally:
+        if os.path.isdir(output):
+            for leftover in os.listdir(output):
+                os.remove(os.path.join(output, leftover))
+            os.rmdir(output)
+
+
+def test_the_geometry_collision_detector_actually_sees_geometry():
+    """
+    Guard this guard too.
+
+    The text-vs-text detector silently measured the wrong thing twice.
+    This one has a fresh way to fail that the other never had: it parses
+    the geometry back out of the SVG, so if the group pattern it looks
+    for ever stops matching, it finds zero edges, reports zero
+    collisions, and passes every sheet on the planet.
+
+    So: a known transform, a known line straight through a known label,
+    and the collision must be seen.
+    """
+    svg = (
+        '<g transform="translate(50.0000,50.0000) scale(1.000000,-1.000000)">'
+        '<line x1="-20" y1="0" x2="20" y2="0" /></g>'
+        '<text x="50" y="51" font-size="3" text-anchor="middle">40</text>')
+
+    geometry = _geometry_polylines(svg)
+    if not geometry:
+        raise AssertionError(
+            "the geometry parser found no edges in a sheet that plainly "
+            "has one - it would pass every drawing unread")
+
+    # translate(50,50) scale(1,-1) puts the line on page y=50, running
+    # x=30..70. The label's box is y 48..51, x about 47..53.
+    box = _text_boxes(svg)[0][:4]
+    pts = geometry[0]
+    hit = any(_segment_enters(pts[i], pts[i + 1], box)
+              for i in range(len(pts) - 1))
+    if not hit:
+        raise AssertionError(
+            "a line drawn straight through a label was not detected - "
+            "the geometry collision check is not checking anything")
+
+    # And it must not fire on a label well clear of that same line.
+    clear_box = (150.0, 20.0, 160.0, 23.0)
+    if any(_segment_enters(pts[i], pts[i + 1], clear_box)
+           for i in range(len(pts) - 1)):
+        raise AssertionError(
+            "the geometry collision check fires on a label nowhere near "
+            "the geometry - it would demand masks everywhere")
+
+
 def test_the_overlap_detector_actually_catches_overlaps():
     """
     Guard the guard.
@@ -3080,13 +3491,21 @@ def test_feature_marks_sit_outside_the_feature():
             # test passed against the very placement it was written for.
             #
             # _surface_finish draws a four-point path (left, apex, right,
-            # end of tail) immediately before its Ra text.
+            # end of tail) and tags it 'finish-mark'.
+            #
+            # This used to find the path by looking for a "Ra" text within
+            # 400 characters of it. That worked only while the symbol and
+            # its label were emitted next to each other, and broke the
+            # moment labels were re-laid over the strokes to stop
+            # dimension lines painting through them - the test then found
+            # no marks at all and reported the bore as unmarked. A
+            # proximity heuristic is not a way to identify an element.
             apexes = []
             for match in re.finditer(
-                    r'<path d="M ([\d.-]+),([\d.-]+) L ([\d.-]+),([\d.-]+) '
+                    r'<path class="finish-mark" '
+                    r'd="M ([\d.-]+),([\d.-]+) L ([\d.-]+),([\d.-]+) '
                     r'L ([\d.-]+),([\d.-]+) L ([\d.-]+),([\d.-]+)" />', svg):
-                if '>Ra ' in svg[match.end():match.end() + 400]:
-                    apexes.append((float(match.group(3)), float(match.group(4))))
+                apexes.append((float(match.group(3)), float(match.group(4))))
             if not apexes:
                 raise AssertionError(
                     f"{part_id}: the bore carries a fit but no roughness mark")
@@ -4402,6 +4821,7 @@ CATALOG_TESTS = [
     test_scheme_depth_drives_the_margin,
     test_schemes_module_is_freecad_free,
     test_drawing_can_be_switched_off,
+    test_drawing_view_url_points_at_the_sheet,
     test_mass_needs_a_known_material,
     test_keyed_parts_state_their_keyway,
     test_solid_shafts_are_not_sectioned,
@@ -4444,6 +4864,9 @@ GEOMETRY_TESTS = [
     test_turned_part_schemes_state_their_defining_dimensions,
     test_no_two_annotations_are_printed_on_top_of_each_other,
     test_the_overlap_detector_actually_catches_overlaps,
+    test_text_on_the_drawing_is_masked_out_from_behind,
+    test_no_label_is_painted_over_by_a_later_dimension_line,
+    test_the_geometry_collision_detector_actually_sees_geometry,
     test_feature_marks_sit_outside_the_feature,
     test_datum_triangle_points_at_its_surface,
     test_bore_is_dimensioned_on_the_section_not_across_the_teeth,
