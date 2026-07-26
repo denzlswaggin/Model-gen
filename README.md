@@ -5,7 +5,7 @@ numbers. Pick a part, type its dimensions, and a FreeCAD backend builds the 3D s
 dimensioned 2D drawing — gears to ISO 53 involutes, sprockets to ISO 606, bearings to DIN 625,
 keyways to DIN 6885.
 
-![The application generating a timing belt pulley](docs/app.png)
+![The application generating a timing belt pulley](docs/panel_pulley_20t.png)
 
 *A 20-tooth HTD5M timing belt pulley, built from the seven values on the left. The parameter guide,
 the defaults and the validation all come from the catalog entry, not the front panel.*
