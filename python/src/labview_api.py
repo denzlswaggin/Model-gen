@@ -200,6 +200,8 @@ def query(function, arg1='', arg2=''):
         'drawing_view': lambda: drawing_view(arg1),
         'output_paths': lambda: output_paths(arg1),
         'model_info': lambda: model_info(arg1),
+        'poll_generation': lambda: poll_generation(arg1),
+        'cancel_generation': lambda: cancel_generation(arg1),
         'part_count': lambda: str(part_count()),
         'catalog_version': lambda: str(catalog_version()),
     }
@@ -300,6 +302,22 @@ def _model_info_rows(data):
         ('Mass', standards.format_mass(volume, material)),
         ('Material', material),
     ]
+
+
+def poll_generation(part_id):
+    """Status of an async generate as 'state<TAB>detail<TAB>fraction'. Thin
+    pass-through to main_generator so LabVIEW can poll it through the same
+    Catalog Query.vi (shared session) it already uses - no new subVI. Imported
+    lazily: main_generator is FreeCAD-free, but only the async path needs it."""
+    import main_generator
+    return main_generator.poll_generation(part_id)
+
+
+def cancel_generation(part_id):
+    """Kill a running async generate. Pass-through to main_generator, so it too
+    goes through Catalog Query.vi."""
+    import main_generator
+    return main_generator.cancel_generation(part_id)
 
 
 def part_count():
