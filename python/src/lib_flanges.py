@@ -9,15 +9,8 @@ from core_tools import EPS
 def create_circular_flange(outer_diameter, bore_diameter, thickness,
                             bolt_circle_diameter, bolt_hole_diameter, num_bolts):
     """
-    Circular flange: solid disc with a central bore (for a shaft) and a
-    circular pattern of bolt holes around it.
-
-    outer_diameter        - overall diameter of the flange disc
-    bore_diameter         - diameter of the central hole (shaft passes through)
-    thickness             - flange thickness
-    bolt_circle_diameter  - diameter of the circle on which bolt holes are centered (PCD)
-    bolt_hole_diameter    - diameter of each individual bolt hole
-    num_bolts             - how many bolt holes, evenly spaced around the bolt circle
+    Circular flange: solid disc with a central bore (shaft passes through)
+    and a pattern of bolt holes evenly spaced on a bolt circle (PCD).
     """
     outer_radius = outer_diameter / 2.0
     bore_radius = bore_diameter / 2.0
@@ -32,7 +25,6 @@ def create_circular_flange(outer_diameter, bore_diameter, thickness,
     if bore_radius + bolt_hole_radius > bolt_circle_radius:
         raise ValueError("Bolt circle is too small - holes would overlap the central bore")
 
-    # Base disc
     result = Part.makeCylinder(outer_radius, thickness)
 
     # Central bore - cut clean through with EPS overlap on both ends
@@ -40,7 +32,6 @@ def create_circular_flange(outer_diameter, bore_diameter, thickness,
     bore.translate(FreeCAD.Vector(0, 0, -EPS))
     result = result.cut(bore)
 
-    # Bolt hole pattern - evenly spaced around the bolt circle
     for i in range(num_bolts):
         angle = 2 * math.pi * i / num_bolts
         x = bolt_circle_radius * math.cos(angle)
@@ -58,28 +49,16 @@ def create_pillow_block(bore_diameter, boss_diameter, center_height,
                         pillar_width, bolt_hole_diameter, bolt_spacing,
                         bolt_slot_length):
     """
-    Pillow block (plummer block) bearing housing - the standard way to carry a
-    rotating shaft off a flat surface. The bore is the BEARING SEAT, so it is
-    the bearing's outer diameter, not the shaft diameter (a 6205 bearing on a
-    25 mm shaft needs a 52 mm seat).
+    Pillow block (plummer block) bearing housing. The bore is the BEARING
+    SEAT - the bearing's outer diameter, not the shaft (a 6205 on a 25 mm
+    shaft needs a 52 mm seat).
 
     Axes: X runs along the base, Y is the bore/shaft axis, Z is height.
 
-    bore_diameter       - bearing seat bore (bearing OD)
-    boss_diameter       - outer diameter of the cylindrical body around the seat
-    center_height       - height of the shaft axis above the mounting surface
-    housing_width       - width across the housing along the shaft axis
-    base_length         - length of the mounting foot
-    base_thickness      - thickness of the mounting foot
-    pillar_width        - width of the vertical web joining foot to body
-    bolt_hole_diameter  - width of the mounting holes
-    bolt_spacing        - centre distance between the two mounting holes
-    bolt_slot_length    - overall slot length; equal to bolt_hole_diameter
-                          gives a plain round hole, longer gives the slotted
-                          foot used to take up belt tension
-
-    The foot is slotted rather than drilled because a pillow block usually has
-    to be shifted a few millimetres during alignment.
+    bolt_slot_length - overall slot length; equal to bolt_hole_diameter gives
+                       a round hole, longer gives the slotted foot that takes
+                       up belt tension. Slotted so the block can be shifted a
+                       few mm during alignment.
     """
     bore_radius = bore_diameter / 2.0
     boss_radius = boss_diameter / 2.0
@@ -105,9 +84,8 @@ def create_pillow_block(bore_diameter, boss_diameter, center_height,
     base = Part.makeBox(base_length, housing_width, base_thickness,
                         FreeCAD.Vector(-base_length / 2.0, -housing_width / 2.0, 0))
 
-    # 2. Vertical web. It runs from the mounting face right up to the shaft
-    #    axis, so it overlaps both the foot and the boss instead of merely
-    #    touching them - the same non-coplanar trick used elsewhere.
+    # 2. Vertical web. Runs up to the shaft axis, overlapping both foot and
+    #    boss rather than touching them - the non-coplanar trick used elsewhere.
     pillar = Part.makeBox(pillar_width, housing_width, center_height,
                           FreeCAD.Vector(-pillar_width / 2.0, -housing_width / 2.0, 0))
 
@@ -125,9 +103,9 @@ def create_pillow_block(bore_diameter, boss_diameter, center_height,
                              FreeCAD.Vector(0, 1, 0))
     result = result.cut(bore)
 
-    # 5. Slotted mounting holes: an obround built from two end cylinders and a
-    #    connecting box. When the slot length equals the hole diameter the two
-    #    cylinders coincide and the box is skipped, leaving a round hole.
+    # 5. Slotted mounting holes: obround from two end cylinders and a box.
+    #    When slot length equals hole diameter the cylinders coincide and the
+    #    box is skipped, leaving a round hole.
     slot_travel = bolt_slot_length - bolt_hole_diameter
     cut_height = base_thickness + 2 * EPS
 

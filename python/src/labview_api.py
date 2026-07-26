@@ -1,22 +1,17 @@
 """
-Thin string API over parts_catalog.py, designed to be called straight from
-LabVIEW's Python Node.
+Thin string API over parts_catalog.py, called straight from LabVIEW's Python
+Node. Everything returns "spreadsheet" form - rows split by newline, columns by
+TAB - so one 'Spreadsheet String To Array' node turns it into an array. No JSON,
+no cluster typedefs.
 
-Everything here returns a plain string in "spreadsheet" form - rows split by
-newline, columns split by TAB - so LabVIEW can turn any of it into an array
-with a single 'Spreadsheet String To Array' node. No JSON parsing, no cluster
-typedefs.
+LabVIEW-side quirks that matter:
+  * Never a trailing newline - it would make 'Spreadsheet String To Array' emit
+    an extra empty row and desync the guide array from the Measurements array.
+  * Tabs/newlines stripped from every field, so a stray char can't shift columns.
+  * An empty result is an empty string, i.e. a 0-element array.
 
-Deliberate details that matter on the LabVIEW side:
-  * Returns never have a trailing newline. A trailing newline would make
-    'Spreadsheet String To Array' produce one extra empty row, which would
-    then desynchronise the guide array from the Measurements array.
-  * Tabs and newlines are stripped out of every field before joining, so a
-    stray character in a label can never shift the columns.
-  * An empty result is an empty string, which becomes a 0-element array.
-
-This module imports parts_catalog only - no FreeCAD - so it loads inside
-LabVIEW's own Python 3.11 session with no external process.
+Imports parts_catalog only - no FreeCAD - so it loads inside LabVIEW's own
+Python 3.11 session with no external process.
 """
 
 import os
@@ -24,10 +19,9 @@ import sys
 import pathlib
 import urllib.parse
 
-# LabVIEW's Python Node loads a module by file path, which does NOT guarantee
-# that the file's own directory is on sys.path. Without this, 'import
-# parts_catalog' below fails with ModuleNotFoundError even though the two
-# files sit side by side.
+# LabVIEW's Python Node loads a module by file path and does NOT guarantee its
+# directory is on sys.path; without this 'import parts_catalog' below fails with
+# ModuleNotFoundError even though the files sit side by side.
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
@@ -58,33 +52,17 @@ def _config():
 # --------------------------------------------------------------------------
 
 def list_categories():
-    """
-    One category name per line, in display order.
-
-    LabVIEW: Spreadsheet String To Array -> 1D string array -> wire to the
-    Category combo box's Strings[] property.
-
-        Fasteners
-        Shafts & Flanges
-        Gears & Pulleys
-        Enclosures
-    """
+    """Category names, one per line in display order (LabVIEW: 1D string array
+    -> Category combo box Strings[])."""
     return ROW.join(_clean(c['name']) for c in _config()['categories'])
 
 
 def list_parts(category):
-    """
-    Every part in one category, as 'id<TAB>label' rows.
+    """Parts in one category as 'id<TAB>label' rows (col 0 = backend id, col 1 =
+    display).
 
-    LabVIEW: Spreadsheet String To Array with a Tab delimiter -> 2D string
-    array. Column 0 is the id you send to the backend, column 1 is what the
-    user sees. Index Array on the column dimension to split them.
-
-        hex_bolt<TAB>Hex Bolt
-        socket_screw<TAB>Socket Head Cap Screw (DIN 912)
-
-    Returns an empty string for an unknown category rather than raising, so a
-    stale selection cannot break the UI.
+    Returns '' for an unknown category rather than raising, so a stale
+    selection can't break the UI.
     """
     for entry in _config()['categories']:
         if entry['name'] == category:
@@ -93,20 +71,9 @@ def list_parts(category):
 
 
 def get_part_ui(part_id):
-    """
-    Everything the UI needs for one part, as 'guide<TAB>default' rows - one
-    row per parameter, in the exact order the backend expects them.
-
-        1. Thread size (M4|M5|M6|M8|M10)<TAB>M8
-        2. Bolt length [mm]<TAB>30.0
-
-    LabVIEW: Spreadsheet String To Array -> 2D string array.
-      * column 0  -> Parameter guide indicator
-      * column 1  -> Measurements control (prefilled, valid, correctly ordered)
-      * row count -> Number of Rows on BOTH arrays
-
-    That single call replaces the whole per-part case structure.
-    """
+    """One part's UI as 'guide<TAB>default' rows, one per parameter in backend
+    order (col 0 = guide indicator, col 1 = prefilled Measurements; row count =
+    Number of Rows on BOTH arrays). Replaces the per-part case structure."""
     spec = parts_catalog.get_part(part_id)
     rows = []
     for index, param in enumerate(spec['params']):
@@ -121,20 +88,13 @@ def get_part_ui(part_id):
 def validate(part_id, values):
     """
     Check the user's Measurements against the catalog BEFORE launching FreeCAD.
+    'values' is the Measurements array as a newline-delimited string. Returns ''
+    when valid, else a human-readable problem; LabVIEW just tests for empty.
 
-    'values' is the Measurements array as a newline-delimited string
-    (LabVIEW: Array To Spreadsheet String with an empty column delimiter).
-
-    Returns an empty string when everything is valid, otherwise a human
-    readable problem description. LabVIEW just tests for an empty string -
-    no parsing, no error codes.
-
-    This runs the SAME resolve_args the worker runs - including the part's
-    derive hook - so the dialog can never disagree with what the backend
-    would have done. Validating with coerce_args alone would miss every
-    error a derive hook raises, and those are exactly the ones the user
-    cannot see coming (a chain designation that needs more teeth than
-    asked for, a bore too small for its keyway).
+    Runs the SAME resolve_args (incl. the derive hook) the worker runs, so the
+    dialog can't disagree with the backend. coerce_args alone would miss every
+    derive-hook error - exactly the ones the user can't see coming (a chain
+    designation needing more teeth than asked, a bore too small for its keyway).
     """
     try:
         spec = parts_catalog.get_part(part_id)
@@ -142,7 +102,7 @@ def validate(part_id, values):
         return str(error)
 
     raw = [line for line in values.replace('\r', '').split(ROW)] if values else []
-    # Drop a single trailing blank produced by Array To Spreadsheet String
+    # Drop the single trailing blank from Array To Spreadsheet String
     if raw and raw[-1] == '':
         raw.pop()
 
@@ -159,20 +119,18 @@ def validate(part_id, values):
 
 def query(function, arg1='', arg2=''):
     """
-    Single uniform entry point, so LabVIEW needs exactly ONE Python Node.
-
-    A Python Node's parameter count is fixed per instance, but the calls below
-    take 0, 1 or 2 arguments. Routing everything through one 3-string-in,
-    1-string-out signature means one node, in one subVI, serves the whole UI -
-    you pass the function name as a string and ignore the unused arguments.
+    Single uniform entry point so LabVIEW needs exactly ONE Python Node: a
+    Node's parameter count is fixed per instance, but these calls take 0/1/2
+    args, so one 3-string-in/1-string-out signature serves the whole UI (pass
+    the function name, ignore unused args).
 
         query("list_categories")                  -> categories, one per line
         query("list_parts", "Fasteners")          -> id<TAB>label rows
         query("get_part_ui", "hex_bolt")          -> guide<TAB>default rows
         query("validate", "hex_bolt", "M8\\n30")   -> "" when valid
 
-    Unknown function names raise, which surfaces in LabVIEW as an error on the
-    Python Node - a wiring typo fails loudly instead of silently returning "".
+    Unknown names raise, surfacing as a Python Node error - a wiring typo fails
+    loudly instead of silently returning "".
     """
     routes = {
         'list_categories': lambda: list_categories(),
@@ -193,18 +151,12 @@ def query(function, arg1='', arg2=''):
 
 def drawing_paths(part_id):
     """
-    Where this part's drawing files land, as 'svg<TAB>dxf'.
+    This part's drawing files as 'svg<TAB>dxf'. Returns '' when drawings are off
+    so LabVIEW can grey out its Open button.
 
-    Returns an empty string for a part with drawings switched off, so
-    LabVIEW can just test for empty and grey out its Open button.
-
-    Needed as its own call because the worker's stdout is reserved for
-    the model path - main_generator hands that straight back - so the
-    drawing paths cannot ride along with it.
-
-    The paths are where the files WILL be written; generate the part
-    first. Wire the SVG to a browser or an image viewer and the DXF to
-    whatever CAD you use:
+    A separate call because the worker's stdout is reserved for the model path,
+    so drawing paths can't ride along. Paths are where files WILL be written -
+    generate the part first.
 
         query("drawing_paths", "spur_gear")
         -> C:\\...\\drawing_spur_gear.svg<TAB>C:\\...\\drawing_spur_gear.dxf
@@ -218,28 +170,17 @@ def drawing_paths(part_id):
 
 def drawing_view(part_id):
     """
-    A ready-to-navigate URL that shows this part's drawing INSIDE LabVIEW,
-    in a .NET WebBrowser control on the front panel - no external viewer.
+    URL that shows this part's drawing INSIDE LabVIEW, in a front-panel .NET
+    WebBrowser control (no external viewer). Returns '' when drawings are off so
+    LabVIEW can grey out the preview pane. Wire straight into the control's
+    Navigate method.
 
-    Returns an empty string for a part with drawings switched off, so
-    LabVIEW can grey out the preview pane exactly as it greys out the Open
-    buttons - same test, no parsing.
-
-    The URL points at drawing_viewer.html, a fixed shell that lives beside
-    this module in src/, and carries the SVG's own file:// URL in the
-    fragment. The fragment - not a query string - because the WebBrowser
-    control is Internet Explorer, and IE drops a query off a file:// URL
-    and then fails to find the file at all. The shell just fits the sheet
-    to the pane on a neutral background.
-
-    The path is where the SVG WILL be written; generate the part first, the
-    same as drawing_paths(). If the file is missing the shell says so
-    rather than showing a broken image.
-
-    LabVIEW: wire this straight into the WebBrowser control's Navigate
-    method - one string in, nothing to parse. The control needs one HKCU
-    registry value set once before it will render SVG at all; see
-    docs/LABVIEW_DRAWING_PREVIEW.md.
+    Points at drawing_viewer.html (a fixed shell beside this module in src/) and
+    carries the SVG's file:// URL in the FRAGMENT, not a query string: the
+    control is IE, which drops a query off a file:// URL and then can't find the
+    file. The control also needs one HKCU registry value set once before it
+    renders SVG at all; see docs/LABVIEW_DRAWING_PREVIEW.md. SVG path is where it
+    WILL be written - generate the part first; if missing the shell says so.
 
         query("drawing_view", "spur_gear")
         -> file:///C:/.../src/drawing_viewer.html#file%3A%2F%2F%2F...svg
@@ -263,7 +204,7 @@ def catalog_version():
 
 
 if __name__ == '__main__':
-    # Running this file directly prints exactly what LabVIEW will receive.
+    # Prints exactly what LabVIEW will receive.
     print('--- list_categories() ---')
     print(list_categories())
     print('\n--- list_parts("Gears & Pulleys") ---')

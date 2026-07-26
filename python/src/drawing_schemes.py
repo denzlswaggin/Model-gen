@@ -1,43 +1,28 @@
 """
 Per-part dimension schemes.
 
-WHY THESE EXIST
----------------
-Until now one function dimensioned all sixteen parts: overall width,
-overall height, and up to three circles picked off the projection by
-size. That is about as far as recovering dimensions from geometry can
-go, and it produces sheets with real gaps - a flange with no bolt circle
-diameter, a stepped shaft with no step lengths, a bracket whose holes
-have no position at all. None of those can be inferred from a projection,
-because a projection does not know which of its circles is a bolt
-pattern and which is a fillet.
+WHY: one generic pass dimensioned every part from geometry alone - overall
+extents plus a few circles picked by size - which cannot tell a bolt circle
+from a fillet, so it left real gaps (no PCD, no step lengths, no hole
+positions). Parts were built from named parameters, so a scheme states which
+of those numbers belong on the drawing and where; dimensions come from the
+parameters and are only POSITIONED using the geometry, not guessed from it.
 
-The part does know. It was built from named parameters, so 'step2_length'
-is an exact number somebody chose. A scheme states which of those
-numbers belong on the drawing and where they go; the renderer places
-them. Dimensions come from the parameters and are only *positioned*
-using the geometry, rather than being guessed from it entirely.
+COORDINATES: schemes work in PROJECTED view coordinates, as offsets from the
+view's own minimum, never model coordinates - TechDraw re-centres every view
+on the solid's bounding box, so absolute model position is gone (see
+python/CLAUDE.md). Offset 0 is the left edge for 'u', the bottom for 'v'.
+Measured axis mapping: FrontView u<-X, v<-Z; TopView u<-X, v<-Y.
 
-COORDINATES
------------
-Schemes work in PROJECTED view coordinates, as offsets from the view's
-own minimum, never in model coordinates. TechDraw re-centres every view
-on the solid's bounding box, so the absolute model position is gone by
-the time anything can be drawn - see python/CLAUDE.md. Offset 0 is the
-left edge for 'u' and the bottom edge for 'v'.
-
-Measured axis mapping: FrontView is u<-X, v<-Z. TopView is u<-X, v<-Y.
-
-This module must never import FreeCAD: it also has to load inside
-LabVIEW's own Python session, which has none.
+Must never import FreeCAD: this also loads inside LabVIEW's Python, which has
+none.
 """
 
 DIAMETER = '⌀'
 
 
-# Which edge of a view a dimension goes on if the scheme does not say.
-# Distances across the view read below it, distances along it read to the
-# left, which is the ordinary convention.
+# Default edge when a scheme does not say: distances across a view read below
+# it, distances along it read to the left - the ordinary convention.
 DEFAULT_EDGE = {'u': 'bottom', 'v': 'left'}
 
 VALID_EDGES = ('bottom', 'left', 'top', 'right')
@@ -48,9 +33,8 @@ def step_starts(steps):
     """
     Where each step begins along the axis, and the total length.
 
-    Steps run from z=0 upward, so these are also the offsets a front-view
-    dimension uses directly - projected v counts from the bottom of the
-    view, which is the z=0 end.
+    Steps run from z=0 up, so these double as the offsets a front-view
+    dimension uses - projected v counts from the bottom, the z=0 end.
     """
     starts, total = [], 0.0
     for _, length in steps:
@@ -63,10 +47,9 @@ def format_value(value):
     """
     A dimension as it should read: enough decimals to be true, no more.
 
-    Two places, then trailing zeros stripped - NOT one place. A DIN 471
-    groove for a 20 mm shaft is 1.35 wide, and rounding that to '1.4' on
-    the sheet asks for a groove the retaining ring does not fit. Whole
-    millimetres still come out whole: 30, not 30.00.
+    Two places then strip trailing zeros, NOT one place: a DIN 471 groove is
+    1.35 wide and '1.4' asks for a groove the ring won't fit. Whole
+    millimetres stay whole (30, not 30.00).
     """
     text = f"{float(value):.2f}".rstrip('0').rstrip('.')
     return text or '0'
@@ -76,18 +59,11 @@ def glyph_width(char, size):
     """
     Rendered width of one character at 'size', in millimetres.
 
-    A flat 0.55 of the font size per character was the first cut and it
-    was too thin: it read the V-belt pulley's "⌀100 DATUM, 2× SPA"
-    narrower than it prints. The width of a string depends on WHICH
-    glyphs are in it - the diameter and multiplication signs and capitals
-    are wide, a dot or an 'i' is thin - so it is summed per character
-    against Arial's real proportions rather than averaged.
-
-    This lives here, in the FreeCAD-free module, because two callers need
-    the SAME answer: lib_techdraw sizes the mask it paints behind a label
-    with it, and test_parts decides whether two labels collide with it. A
-    mask narrower than the detector's box leaves geometry showing through
-    the ends of a word that the test has already called clear.
+    Summed per glyph against Arial's real proportions, not averaged: a flat
+    0.55 factor read wide strings (⌀, ×, capitals) too thin. Lives in this
+    FreeCAD-free module so both callers get the SAME answer - lib_techdraw
+    sizes its label mask with it, test_parts tests collisions with it, and a
+    mask narrower than the tested box fails silently.
     """
     if char in '⌀×Ø%':
         factor = 0.78
@@ -113,14 +89,11 @@ def linear(view, axis, start, end, text=None, edge=None, ref=False):
     """
     A distance between two positions on one view.
 
-    'start' and 'end' are offsets in millimetres from the view's minimum
-    along 'axis' - 0 is the left edge for 'u', the bottom edge for 'v'.
-
-    Prefer 'bottom' and 'left'. Those are the two edges the layout
-    reserves room on, so stacking there is paid for; 'top' and 'right'
-    borrow whatever gap happens to be next to the view and are not
-    accounted for anywhere. The box housing put its length on 'top' and
-    pushed the numerals to y=9.7 on a frame that starts at 10.
+    'start'/'end' are mm offsets from the view's minimum along 'axis' - 0 is
+    the left edge for 'u', the bottom for 'v'. Prefer 'bottom'/'left': the
+    layout reserves room only on those edges, so 'top'/'right' borrow an
+    unaccounted gap - the box housing's 'top' length pushed numerals to y=9.7
+    on a frame starting at 10.
     """
     if axis not in VALID_AXES:
         raise ValueError(f"axis must be one of {VALID_AXES}, got {axis!r}")
@@ -141,15 +114,10 @@ def diameter(view, value, text=None, fit=None, ref=False, angle=None,
     """
     A diameter, anchored by matching 'value' against a measured circle.
 
-    Anchored by value rather than by position because the renderer
-    recovers circles from the projection and knows what size each one is,
-    not which parameter it came from.
-
-    'datum' letters the feature so a control frame can point at it. A
-    runout called against datum A with no A anywhere on the sheet is not
-    a tolerance, it is a sentence with the subject missing - and that is
-    exactly what a scheme produces if it forgets this, because the
-    generic pass used to letter fitted bores by itself.
+    Anchored by value, not position: the renderer recovers circles from the
+    projection and knows each one's size, not which parameter it came from.
+    'datum' letters the feature so a control frame can reference it - a runout
+    against datum A with no A on the sheet is a subject-less sentence.
     """
     if text is None:
         text = DIAMETER + format_value(value)
@@ -167,22 +135,14 @@ def axial_diameter(view, value, text=None, fit=None, ref=False, edge='bottom',
     """
     A diameter dimensioned ACROSS the axis, the way a section states one.
 
-    On a section a diameter is a distance between two flanks with the
-    centreline between them, not a feature to be leadered at. Pointing a
-    leader at the corner where a hub meets a face says "this edge is 40",
-    which is not what is meant and is not a thing that can be measured -
-    the reader has to already know it is a diameter to read it as one.
-
-    Spans -value/2 to +value/2 about the view's centreline, so it does
-    not care where the section's own edges fall. That matters: a section
-    cut through a tooth gap is narrower than the part, so half the view
-    width is not the axis.
-
-    'datum' and 'roughness' let a functional bore carry its class, its
-    datum triangle and its finish here rather than on the axial view.
-    That is the point of moving it: on a gear the bore's diameter leader
-    ran outward across the teeth, unreadable; on the section the bore is
-    a clean pair of walls and the marks have room.
+    On a section a diameter is a distance between two flanks about the
+    centreline, not a leadered feature - a leader at the hub/face corner says
+    "this edge is 40", unmeasurable and readable as a diameter only if you
+    already knew. Spans -value/2..+value/2 about the centreline, so it ignores
+    where the section's own edges fall (a cut through a tooth gap is narrower
+    than the part). 'datum'/'roughness' let a functional bore carry its class
+    and finish here, where a gear bore's marks have room the toothed axial
+    view denied them.
     """
     if text is None:
         text = DIAMETER + format_value(value)
@@ -211,9 +171,8 @@ def note(view, u, v, text, towards=(1.0, -1.0)):
     """
     A leader with text on it, pointing at (u, v) offsets in the view.
 
-    Everything that is a callout rather than a distance rides on this -
-    hole patterns, thread designations, chamfers. They differ only in
-    what the string says.
+    Every callout rather than distance rides on this - hole patterns,
+    threads, chamfers - differing only in the string.
     """
     return {'kind': 'note', 'view': view, 'u': float(u), 'v': float(v),
             'text': text, 'towards': towards, 'from_axis': False}
@@ -223,24 +182,21 @@ def bolt_circle(view, diameter):
     """
     The chain-dash circle a bolt pattern is spaced on - its PCD.
 
-    A construction circle, not an edge of the part, so nothing in the
-    projection carries it: the holes sit ON it but it is not drawn
-    anywhere. Without it the four hole crosses are just four holes, and a
-    reader cannot see they lie on a circle or read the PCD off the view.
+    A construction circle, not a part edge, so nothing in the projection
+    carries it; without it the hole crosses don't read as a circle or give
+    the PCD.
     """
     return {'kind': 'bolt_circle', 'view': view, 'diameter': float(diameter)}
 
 
 def radial_note(view, radius_at, v, text, towards=(1.0, -1.0)):
     """
-    A leader onto a rotational feature, with u measured from the AXIS
-    rather than from the edge of the view.
+    A leader onto a rotational feature, u measured from the AXIS not the view
+    edge - the only way to point at something on a section.
 
-    Which is the only way to point at something on a section. A section's
-    width is not a diameter you can compute: a sprocket cut through a
-    tooth gap is 76.1 across on an 83.7 part, so 'half the view width' is
-    not the centreline and a note placed that way lands in the wrong
-    place by three millimetres.
+    A section's width is not a computable diameter: a sprocket cut through a
+    tooth gap is 76.1 across an 83.7 part, so 'half the view width' misses the
+    centreline by 3 mm.
     """
     return {'kind': 'note', 'view': view, 'u': float(radius_at),
             'v': float(v), 'text': text, 'towards': towards,
@@ -283,11 +239,10 @@ REQUIRED = {
 
 def validate(scheme):
     """
-    Check a scheme is well formed, and return it.
+    Check a scheme is well formed, and return it as a list.
 
-    Worth doing eagerly: a malformed descriptor otherwise surfaces as a
-    dimension silently missing from a sheet, which is the single hardest
-    drawing fault to notice.
+    Eager on purpose: a malformed descriptor otherwise surfaces as a
+    dimension silently missing from a sheet - the hardest fault to notice.
     """
     if not isinstance(scheme, (list, tuple)):
         raise TypeError(f"a scheme must be a list, got {type(scheme).__name__}")
@@ -316,16 +271,11 @@ def dimension_stepped_shaft(values, fits=None):
     """
     A turned shaft the way a turner reads one.
 
-    The step lengths run as a CHAIN up the left of the front view, with
-    the overall length outside them. That ordering is the convention and
-    it is also the check: the chain has to add up to the overall, and a
-    reader can see at a glance whether it does.
-
-    Diameters go on as leaders against each step rather than as
-    dimensions across the silhouette. On a shaft every step shares the
-    same axis, so dimensioning them across the view stacks four lines on
-    top of each other through the middle of the part; a leader points at
-    the one surface it means.
+    Step lengths chain up the left of the front view with the overall outside
+    them: the convention, and a check - the chain must sum to the overall.
+    Diameters go on as leaders per step, not across the silhouette; every step
+    shares the axis, so dimensioning across stacks four lines through the
+    middle - a leader points at the one surface it means.
     """
     fits = fits or {}
     steps = values['steps']
@@ -340,10 +290,9 @@ def dimension_stepped_shaft(values, fits=None):
         scheme.append(linear('FrontView', 'v',
                              starts[index], starts[index] + length))
 
-    # Overall length on the OPPOSITE side from the chain, not stacked
-    # outside it. Both are standard, but a side of its own costs no stack
-    # level, and a stack level is drawing area: on the flanged shaft the
-    # extra level was enough to push the sheet from 1:1 down to 1:1.5.
+    # Overall length on its own edge, not stacked outside the chain: a side of
+    # its own costs no stack level, and on the flanged shaft that level was the
+    # difference between 1:1 and 1:1.5.
     scheme.append(linear('FrontView', 'v', 0.0, total, edge='right'))
 
     # One leader per step, onto that step's own surface.
@@ -357,14 +306,11 @@ def dimension_stepped_shaft(values, fits=None):
                            v=starts[index] + length / 2.0,
                            text=text))
 
-    # The keyway and the retaining groove keep their POSITION on the view
-    # - a keyway length here, a groove centre there - but their SIZE goes
-    # to the feature table now. On a shaft with a keyed step next to a
-    # grooved one, "8 x 4 DIN 6885" and "d19 x 1.35 DIN 471" were two
-    # 25 mm strings leadered into the same crowded middle third, piled on
-    # top of the step diameters. Where a feature IS belongs on the view;
-    # what it IS belongs in the table, exactly as a gear's tooth form
-    # does.
+    # Keyway and groove keep their POSITION here but their SIZE goes to the
+    # feature table: "8 x 4 DIN 6885" and "d19 x 1.35 DIN 471" were two 25 mm
+    # strings leadered into the same crowded middle, piled on the step
+    # diameters. Where a feature IS belongs on the view; what it IS, in the
+    # table.
     keyway = values.get('keyway')
     if keyway:
         index = int(keyway['step']) - 1
@@ -387,8 +333,7 @@ def dimension_stepped_shaft(values, fits=None):
                            text=chamfer_callout(values['end_chamfer']),
                            towards=(1.0, 1.0)))
 
-    # The axial view carries the one diameter that is a real circle on it
-    # and is worth restating: the largest.
+    # Axial view carries the one real circle worth restating: the largest.
     largest_fit = None
     for index, (dia, _length) in enumerate(steps):
         if abs(dia - largest) < 1e-9:
@@ -401,13 +346,11 @@ def dimension_stepped_shaft(values, fits=None):
 
 def dimension_spacer(values, fits=None):
     """
-    A washer: two diameters and a thickness, and nothing else.
+    A washer: two diameters and a thickness.
 
-    The front view is a section, so its width is the outside diameter
-    across the cut - which is where the OD is stated. The bore is a real
-    circle only on the axial view, so it is stated there. Neither number
-    appears twice; a dimension given on two views is one that can
-    disagree with itself.
+    The front view is a section, so its width states the OD; the bore is a
+    real circle only on the axial view and is stated there. Neither number
+    appears twice - a dimension on two views can disagree with itself.
     """
     outer = values['outer_diameter']
     inner = values['inner_diameter']
@@ -421,24 +364,16 @@ def dimension_spacer(values, fits=None):
 
 def dimension_flanged_shaft(values, fits=None):
     """
-    Flange plus plain shaft: the two lengths chained, the flange diameter
-    as a leader, the shaft diameter across the axis.
+    Flange plus plain shaft: the two lengths chained, flange diameter
+    leadered, shaft diameter across the axis.
 
-    The SHAFT diameter is dimensioned rather than leadered because it is
-    the locating feature and so carries an ISO 286 class and a finish to
-    match; a leader with three things hanging off it says that badly.
-
-    It cannot go on the axial view, which was the obvious first choice
-    and is wrong here. TechDraw's Direction points from the part TOWARDS
-    the viewer, so the (0, 0, -1) axial view looks at this part from
-    UNDERNEATH - and the flange is the wider end, so it covers the shaft
-    completely. Measured: that view exposes exactly one circle, r=20.
-    There is no ⌀16 edge on it to anchor a diameter against.
-
-    A fitted surface takes a finish with it. A shaft held to h7 and left
-    on the general Ra 3.2 is a contradiction - that roughness is a
-    sizeable fraction of the tolerance band, so the surface cannot hold
-    the class it claims.
+    The shaft diameter is dimensioned not leadered because it's the locating
+    feature, carrying an ISO 286 class and finish. It can't go on the axial
+    view: Direction points from part TOWARDS viewer, so (0,0,-1) looks from
+    UNDERNEATH and the wider flange covers the shaft - that view exposes one
+    circle (r=20), no ⌀16 edge to anchor. A fitted surface takes a finish: h7
+    left on general Ra 3.2 is a contradiction, the roughness eating the
+    tolerance band.
     """
     import standards
 
@@ -468,14 +403,12 @@ def dimension_flanged_shaft(values, fits=None):
 
 def dimension_ball_bearing(values, fits=None):
     """
-    A bearing carries exactly three dimensions: bore, outside diameter
-    and width. Everything else about it is in the data table, because
-    everything else about it is the manufacturer's business, not the
-    fitter's.
+    A bearing: bore, outside diameter, width, and nothing else.
 
-    The tolerance classes come off the table too, so they are not
-    repeated on the dimensions - ISO 15 sets them for the designation and
-    a drawing restating them invites the two to drift apart.
+    Everything else is the manufacturer's business, in the data table. The
+    tolerance classes come off the table too, so they aren't repeated here -
+    ISO 15 sets them for the designation and restating invites the two to
+    drift apart.
     """
     import standards
 
@@ -490,10 +423,9 @@ def dimension_ball_bearing(values, fits=None):
 
 def _disc_stations(body_width, hub_diameter, hub_length):
     """
-    A disc sitting on z=0 with its hub standing proud of the +Z face.
+    A disc on z=0 with its hub proud of the +Z face: body 0..W, hub W..W+L.
 
-    The layout every gear, sprocket and V-belt pulley in the catalog
-    uses: body 0..W, hub W..W+L.
+    The layout every gear, sprocket and V-belt pulley uses.
     """
     stations = [(0.0, body_width)]
     if hub_diameter > 0 and hub_length > 0:
@@ -509,12 +441,12 @@ def _disc_total(body_width, hub_diameter, hub_length):
 
 def _pulley_stations(values):
     """
-    A timing pulley does NOT sit on z=0.
+    Stations for a timing pulley, which does NOT sit on z=0.
 
-    Its bottom flange is built at z = -flange_thickness, so the view's
-    minimum is one flange below the belt face. Measuring the belt width
-    from the minimum would state it a flange thickness out - 14 instead
-    of 15 on the shipped default. See lib_gears.create_timing_pulley.
+    Its bottom flange is built at z=-flange_thickness, so the view minimum is
+    one flange below the belt face; measuring belt width from the minimum
+    states it a flange out (14 vs 15 on the default). See
+    lib_gears.create_timing_pulley.
     """
     base = _pulley_base(values)
     belt = values['belt_width']
@@ -544,29 +476,19 @@ def _rotational_body(outside, stations, total, hub_diameter,
                      bore, bore_fit='H7', keyway_width=0.0, keyway_depth=0.0,
                      outside_text=None, roughness=None):
     """
-    The scheme every gear, sprocket and pulley in the catalog shares.
+    The scheme every gear, sprocket and pulley shares: a disc of some outside
+    diameter and width, optional hub proud of one face, bored and keyed.
 
-    They differ in what their teeth are and in nothing else that a
-    drawing states: each is a disc of some outside diameter and width,
-    with an optional hub standing proud of one face, bored and keyed.
+    Cutting data is deliberately absent - module, tooth count, pitch/root
+    diameters, pressure/helix angle, profile shift - you can't arrow "module
+    2"; it belongs in the table these parts carry. The bore is the datum: the
+    located surface the runout is called against, so lettering it here stops
+    that runout referring to a datum the sheet never defines.
 
-    What is NOT here is deliberate. Module, tooth count, pitch and root
-    diameters, pressure angle, helix angle and profile shift are cutting
-    data, not dimensions - you cannot put an arrow on "module 2" - and
-    they belong in the table these parts already carry. The drawing
-    states what a machinist turns and bores; the table states what the
-    hobber needs.
-
-    The bore is the datum. It is the surface the part is located on, so
-    it is what the runout is called against, and lettering it here is
-    what stops that runout referring to a datum the sheet never defines.
-
-    'stations' are (start, end) pairs along the axis as offsets from the
-    view's own minimum, and 'total' is the whole projected length. They
-    are passed in rather than derived from a width and a hub because the
-    parts do not all start at zero: a timing pulley's bottom flange sits
-    a millimetre BELOW the belt face, so measuring its belt width from
-    the view minimum would state it one flange thickness out.
+    'stations' are (start, end) axis offsets from the view's own minimum,
+    'total' the whole projected length. Passed in, not derived from width+hub,
+    because the parts don't all start at zero: a pulley's bottom flange sits
+    below the belt face.
     """
     scheme = [linear('FrontView', 'v', start, end) for start, end in stations]
 
@@ -576,36 +498,25 @@ def _rotational_body(outside, stations, total, hub_diameter,
 
     scheme.append(diameter('TopView', outside, text=outside_text))
 
-    # The bore goes on the SECTION, across the axis - NOT a leader on the
-    # axial view. On a gear or sprocket that leader ran from the bore
-    # outward at 45 degrees straight across the tooth profile, where it
-    # was lost in the teeth and crossed the pitch and root circles. On
-    # the section the bore is a clean pair of walls with the centreline
-    # between them, its fit, datum and finish all with room to sit.
+    # Bore on the SECTION across the axis, NOT a leader on the axial view: on
+    # a gear that leader ran outward through the tooth profile, crossing pitch
+    # and root circles; on the section the bore is a clean pair of walls with
+    # room for its fit, datum and finish.
     scheme.append(axial_diameter('FrontView', bore, fit=bore_fit, datum='A',
                                  roughness=roughness))
 
-    # The hub goes on the SECTION, not on the axial view. The axial view
-    # looks at the face the hub is not on, so the hub circle is a hidden
-    # edge there and cannot be dimensioned - measured: no gear, pulley or
-    # sprocket has its hub diameter among the visible circles. On the
-    # section it is a plain silhouette, which is where a gear drawing
-    # states it anyway.
-    #
-    # ACROSS the axis, not leadered at the corner where the hub meets the
-    # face. A leader there says "this edge is 40", which is not a
-    # measurable thing and reads as a diameter only if you already knew
-    # it was one.
+    # Hub on the SECTION, not the axial view: the axial view faces the side
+    # the hub isn't on, so the hub circle is a hidden edge there (measured: no
+    # gear, pulley or sprocket shows its hub diameter). ACROSS the axis, not
+    # leadered at the corner - a corner leader reads as a diameter only if you
+    # already knew.
     if hub_diameter > 0 and len(stations) > 1:
         scheme.append(axial_diameter('FrontView', hub_diameter))
 
-    # No keyway callout here. standards.keyway_rows already puts one in
-    # the cutting-data table of every one of these parts that has a
-    # table, and states it BETTER: the width with its P9 or Js9 class,
-    # and bore + t2 rather than t2 alone, because t2 measured from the
-    # bore wall is not something anybody can gauge on a finished part.
-    # A leader repeating it in a second, weaker form is how a drawing
-    # ends up contradicting itself.
+    # No keyway callout: standards.keyway_rows already tables it, and better -
+    # the width with its P9/Js9 class and bore+t2, not t2 alone (t2 from the
+    # bore wall can't be gauged on a finished part). A weaker repeat would
+    # contradict.
     return scheme
 
 
@@ -633,8 +544,8 @@ def dimension_spur_gear(values, fits=None):
 
 def dimension_helical_gear(values, fits=None):
     """
-    As the spur gear. The helix angle and hand are cutting data and stay
-    in the table - a helix angle is not a distance and has no arrow.
+    As the spur gear; helix angle and hand are cutting data, staying in the
+    table - a helix angle is not a distance and has no arrow.
     """
     import standards
 
@@ -659,9 +570,9 @@ def dimension_helical_gear(values, fits=None):
 
 def dimension_timing_pulley(values, fits=None):
     """
-    A timing pulley is dimensioned over its FLANGES, because that is the
-    silhouette a caliper meets. The toothed outside diameter is smaller
-    and is in the table with the pitch diameter and the PLD.
+    A timing pulley, dimensioned over its FLANGES - the silhouette a caliper
+    meets. The toothed outside diameter is smaller and in the table with the
+    pitch diameter and PLD.
     """
     import standards
 
@@ -682,9 +593,8 @@ def dimension_timing_pulley(values, fits=None):
 
 def dimension_sprocket(values, fits=None):
     """
-    A sprocket. Its tip diameter is stated for reference only - ISO 606
-    fixes it from the chain and the tooth count, so it is a consequence
-    of the cutting data rather than something a machinist works to.
+    A sprocket. Its tip diameter is for reference only - ISO 606 fixes it from
+    the chain and tooth count, a consequence of the cutting data, not a target.
     """
     import standards
 
@@ -692,8 +602,8 @@ def dimension_sprocket(values, fits=None):
                                            int(values['teeth']))
     outside = 2.0 * geometry['outside_radius']
 
-    # Duplex is two plates a transverse pitch apart, not two plates
-    # touching - see lib_sprockets.create_sprocket.
+    # Duplex is two plates a transverse pitch apart, not touching - see
+    # lib_sprockets.create_sprocket.
     width = geometry['tooth_width']
     if int(values['strands']) == 2:
         width = geometry['transverse_pitch'] + geometry['tooth_width']
@@ -717,25 +627,15 @@ def dimension_v_belt_pulley(values, fits=None):
     """
     A V-belt pulley.
 
-    The datum diameter is what the pulley is ordered by and what sets the
-    drive ratio, so it is dimensioned; the outside diameter is a
-    consequence of it and is stated for REFERENCE, in brackets. That is
-    the way round a pulley drawing does it, and the reverse of what this
-    part used to do.
-
-    The groove itself is not called out here. It has a cutting-data
-    table now - section, datum width, height above and depth below the
-    datum line, angle, pitch and edge distance - which is where a groove
-    is specified, exactly as a gear's tooth form is. A leader reading
-    "34 degrees x 8 deep" was never enough to cut one from.
-
-    The datum diameter is not called out on the view either, for the
-    same reason: the table states it (Datum dia dw) along with the belt
-    section and the groove count. It used to be a leader here reading
-    "d100 DATUM, 2x SPA", 30 mm of text that landed on top of the overall
-    width and the groove pitch on the right of the section - the redundant
-    note restating the table in the one place it collided. The section
-    plus the table are complete without it.
+    The datum diameter is what the pulley is ordered by and sets the drive
+    ratio, so it's dimensioned; the outside diameter is a consequence, stated
+    for REFERENCE in brackets. The groove isn't called out here - it has a
+    cutting-data table (section, datum width, heights, angle, pitch), where a
+    groove is specified as a gear's tooth form is; a leader "34 degrees x 8
+    deep" was never enough to cut one. The datum diameter isn't on the view
+    either: the table gives it (Datum dia dw), and the old "d100 DATUM, 2x
+    SPA" leader was 30 mm of text landing on the overall width and groove
+    pitch.
     """
     import standards
 
@@ -755,8 +655,8 @@ def dimension_v_belt_pulley(values, fits=None):
         outside_text=f"({DIAMETER}{format_value(outside)})",
         roughness=standards.roughness('bore'))
 
-    # Groove spacing, which the table gives as a number but which reads
-    # far better as a dimension between two groove centres.
+    # Groove spacing, which reads better as a dimension between two centres
+    # than as the table's number.
     if int(values['grooves']) > 1:
         edge = values['edge_distance']
         scheme.append(linear('FrontView', 'v', edge,
@@ -768,15 +668,11 @@ def dimension_hex_bolt(values, fits=None):
     """
     An ISO 4014 hex bolt.
 
-    The length that matters is UNDER THE HEAD - that is what a bolt is
-    ordered by and what decides whether it reaches - so the head height
-    and the shank are dimensioned separately rather than as one overall.
-
-    Its thread has to be a leader on the side view. The axial view looks
-    at the bearing face of the head, so the shank is directly behind the
-    hexagon and is a hidden edge there: measured, the hex bolt had no
-    dimensionable circle on that view at all, which is why the sheet had
-    none.
+    The length that matters is under the head - what a bolt is ordered by and
+    what decides whether it reaches - so head height and shank are dimensioned
+    separately, not as one overall. The thread must be a leader on the side
+    view: the axial view faces the head's bearing face with the shank hidden
+    behind the hexagon, so it had no dimensionable circle at all.
     """
     import standards
 
@@ -793,9 +689,9 @@ def dimension_hex_bolt(values, fits=None):
                     total * 0.25,
                     thread_callout(f"M{thread['diameter']:g}×"
                                    f"{format_value(thread['pitch'])}")),
-        # Across flats is the spanner size, so it is stated on the view
-        # that actually shows the flats - and it is the whole height of
-        # that view, the hexagon being built with its flats normal to Y.
+        # Across flats is the spanner size, stated on the view that shows the
+        # flats - the whole view height, the hexagon built with flats normal
+        # to Y.
         linear('TopView', 'v', 0.0, thread['across_flats'],
                text=f"{format_value(thread['across_flats'])} A/F"),
     ])
@@ -805,10 +701,9 @@ def dimension_socket_screw(values, fits=None):
     """
     A DIN 912 socket head cap screw.
 
-    Unlike the hex bolt, both its circles are on the axial view: the head
-    is the larger diameter and stands clear of the shank in silhouette
-    even though it is behind it. The socket is not - it is machined into
-    the far face - so the key size is a note.
+    Unlike the hex bolt, both circles show on the axial view: the head is the
+    larger diameter and stands clear of the shank in silhouette. The socket is
+    machined into the far face, so the key size is a note.
     """
     import standards
 
@@ -822,11 +717,9 @@ def dimension_socket_screw(values, fits=None):
         linear('FrontView', 'v', length, total),
         linear('FrontView', 'v', 0.0, total, edge='right'),
         diameter('TopView', screw['head_diameter']),
-        # A quarter of the way up, not half: the overall length on
-        # the opposite edge prints its value at the middle of its span,
-        # and a leader level with it lands straight on top. A third was
-        # not far enough - it cleared the socket screw and collided on
-        # the hex bolt, whose head is a larger share of its length.
+        # A quarter up, not half: the overall length prints at the middle of
+        # its span and a leader level with it collides. A third cleared this
+        # but hit the hex bolt, whose head is a bigger share of its length.
         radial_note('FrontView', screw['diameter'] / 2.0, total * 0.25,
                     thread_callout(f"M{screw['diameter']:g}×"
                                    f"{format_value(screw['pitch'])}")),
@@ -841,22 +734,14 @@ def dimension_precision_shoulder_screw(values, fits=None):
     """
     An ISO 7379 shoulder screw.
 
-    The shoulder is the reason the part exists - it is the ground
-    bearing surface a lever or roller turns on - so its diameter and its
-    length are the two dimensions that matter, and they are stated
-    before anything about the head.
-
-    The thread designation is NOT here: the catalog already carries a
-    thread_note of 'M{d} - 6g', which is printed on the sheet with its
-    tolerance class. Stating it a second time without the class would be
-    the weaker of two contradictory callouts.
-
-    z=0 is the underside of the head, so the part runs from -l-b up to
-    +k and the view's bottom is the thread end.
-
-    The shoulder is a fitted surface, so it carries a finish to match its
-    f9 class: a running shoulder ground to a general Ra 3.2 is a
-    contradiction, since you cannot hold f9 on a surface that rough.
+    The shoulder is why the part exists - the ground bearing surface a lever
+    or roller turns on - so its diameter and length come before anything about
+    the head. The thread designation is not here: the catalog carries a
+    thread_note 'M{d} - 6g' printed with its class, and a class-less repeat
+    would be the weaker of two contradictory callouts. z=0 is the underside of
+    the head, so the part runs -l-b to +k and the view bottom is the thread
+    end. The shoulder is fitted, so it takes a finish to match its f9 class -
+    a running shoulder at general Ra 3.2 is a contradiction.
     """
     import standards
 
@@ -887,12 +772,10 @@ def dimension_flange(values, fits=None):
     """
     A circular flange.
 
-    The bolt circle is the dimension the part exists for and the one the
-    sheet did not have. It cannot be a diameter dimension: a PCD is a
-    construction circle with no edge anywhere in the geometry, so there
-    is nothing for a diameter arrow to touch. It is a hole-pattern
-    callout instead - '4x ⌀9 EQ SP on ⌀75 PCD' - which is how a flange
-    drawing states it anyway, and which carries the hole count too.
+    The bolt circle is what the part exists for and the sheet lacked. It can't
+    be a diameter dimension - a PCD is a construction circle with no edge for
+    an arrow - so it's a hole-pattern callout ('4x ⌀9 EQ SP on ⌀75 PCD'),
+    which carries the hole count too.
     """
     import standards
 
@@ -918,14 +801,11 @@ def dimension_pillow_block(values, fits=None):
     """
     A pillow block.
 
-    Centre height is the whole point of the component - it is what sets
-    where the shaft runs - and the sheet did not state it. Nor did it
-    state the bolt spacing, without which the part cannot be mounted.
-
-    Its bore axis is Y, so unlike every other bored part here the bore
-    is a circle on the FRONT view and not on the axial one. The block
-    is also not sectioned, for the same reason: the cut plane is XZ and
-    would slice across the bore rather than along it.
+    Centre height is the point of the component - it sets where the shaft runs
+    - and was missing, as was the bolt spacing needed to mount it. Its bore
+    axis is Y, so unlike every other bored part the bore is a circle on the
+    FRONT view, not the axial one; it isn't sectioned either, since an XZ cut
+    would slice across the bore, not along it.
     """
     import standards
 
@@ -963,9 +843,8 @@ def dimension_l_bracket(values, fits=None):
     """
     An L-bracket.
 
-    Its extents were already on the sheet; its THICKNESS was not, and
-    without that the part cannot be made - the extents alone describe a
-    solid block. Both legs are dimensioned, because they are separate
+    Its extents were on the sheet; its thickness wasn't, and without it the
+    extents describe a solid block. Both legs are dimensioned - separate
     features even where one parameter drives them.
     """
     thickness = values['thickness']
@@ -982,10 +861,9 @@ def dimension_housing(values, fits=None):
     """
     A box housing.
 
-    Same gap as the bracket: the sheet gave three extents and no wall
-    thickness, which describes a solid block rather than a box. The
-    front view is a section, so the wall and the floor are both plainly
-    there to be dimensioned.
+    Same gap as the bracket: three extents and no wall thickness describe a
+    solid block. The front view is a section, so the wall and floor are there
+    to dimension.
     """
     wall = values['wall_thickness']
     return validate([
@@ -997,32 +875,16 @@ def dimension_housing(values, fits=None):
     ])
 
 
-def diameter_note_for_groove(groove, axis_u, centre):
-    """The DIN 471 groove callout - its diameter and width in one note."""
-    return note('FrontView',
-                u=axis_u + groove['groove_diameter'] / 2.0,
-                v=centre,
-                text=(f"{DIAMETER}{format_value(groove['groove_diameter'])} × "
-                      f"{format_value(groove['groove_width'])} DIN 471"),
-                towards=(1.0, -1.0))
-
-
 def depth_by_view(scheme):
     """
     How many dimension lines each view stacks on its margin edges.
 
-    The layout has to reserve this room BEFORE anything is drawn, since
-    the reservation comes out of the drawing area, which sets the scale,
-    which decides where the geometry lands.
-
-    Only the two margin edges are counted. Dimensions on the top and
-    right go into the gap between views, which is not what the margin
-    pays for, and counting them would shrink every drawing that used one.
-
-    The two edges are counted separately and the LARGER wins, not the
-    sum: the reservation is a single figure taken off both the left and
-    the bottom of the cell, so four dimensions up the left need room for
-    four, not for four plus whatever the bottom happens to carry.
+    The layout reserves this room before anything is drawn - the reservation
+    comes off the drawing area, which sets the scale. Only the two margin
+    edges count: top/right go into the gap between views, and counting them
+    would shrink every drawing that used one. The two edges are taken
+    separately and the LARGER wins, not the sum - the reservation is one
+    figure off both the left and bottom of the cell.
     """
     per_view = {}
     for (view, _edge), count in depth_by_edge(scheme).items():
@@ -1032,14 +894,12 @@ def depth_by_view(scheme):
 
 def depth_by_edge(scheme):
     """
-    How many dimension lines each (view, edge) stacks, for the two margin
-    edges only.
+    How many dimension lines each (view, edge) stacks, margin edges only.
 
-    The left and the bottom are reserved independently - the left shifts
-    a view sideways, the bottom eats its height - so they have to be
-    counted apart. Rolling them together and taking the max, which
-    depth_by_view still does for the dense-layout decision, over-reserves
-    the quieter edge and was dropping scale steps.
+    Left and bottom are reserved independently - the left shifts a view
+    sideways, the bottom eats its height - so they're counted apart. Rolling
+    them together (as depth_by_view still does for the dense-layout decision)
+    over-reserves the quieter edge and dropped scale steps.
     """
     per_edge = {}
     for item in scheme:

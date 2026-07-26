@@ -1,15 +1,12 @@
 """
 Roller chain sprockets, ISO 606 / ANSI B29.1.
 
-The tooth space is three arcs, not one, and the whole part stands or
-falls on them meeting tangentially - see standards.sprocket_geometry for
-what each one is for. All the arithmetic lives there, FreeCAD-free, so
-the tangency can be checked as numbers rather than by squinting at a
-solid. This module only draws what that returns.
+The tooth space is three arcs that must meet tangentially. All the
+arithmetic lives in standards.sprocket_geometry, FreeCAD-free, so the
+tangency can be checked as numbers; this module only draws what it returns.
 
-Built the same way as the gear and the timing pulley: the complete
-outline as one closed wire, one face, one extrude. A 120 tooth sprocket
-costs the same as a 12 tooth one.
+Built like the gear and timing pulley: one closed wire, one face, one
+extrude - a 120 tooth sprocket costs the same as a 12 tooth one.
 """
 
 import math
@@ -26,9 +23,9 @@ def _arc(start, end, centre, radius):
     """
     Arc from start to end about centre.
 
-    Built through a midpoint found by bisecting the two radial
-    directions, rather than by angle, so it stays correct whichever way
-    round the corner turns and however the two points are ordered.
+    Midpoint found by bisecting the two radial directions (not by angle), so
+    it stays correct whichever way the corner turns and however the points
+    are ordered.
     """
     first = start - centre
     second = end - centre
@@ -45,12 +42,10 @@ def _point(pair):
 
 def _half_tooth_edges(geometry):
     """
-    Half of one tooth space, from the bottom of the roller seat out to
-    the tooth tip on the centreline.
+    Half of one tooth space, from the roller seat bottom out to the tip.
 
-    The other half is this mirrored, and the whole sprocket is that
-    rotated round. Building an eighth of the geometry and reflecting it
-    twice means there is only one set of arcs that can be wrong.
+    The other half is this mirrored, the whole sprocket that rotated round:
+    only one set of arcs can be wrong.
     """
     seat_centre = FreeCAD.Vector(geometry['pitch_radius'], 0, 0)
     handover = _point(geometry['handover'])
@@ -80,9 +75,8 @@ def _sprocket_outline_wire(geometry):
 
     half = _half_tooth_edges(geometry)
 
-    # Reflect about the tooth centreline to get the other flank. The
-    # mirror plane contains the Z axis and the tooth centreline, so its
-    # normal is that direction turned a quarter turn.
+    # Reflect about the tooth centreline for the other flank. The mirror
+    # plane contains Z and the centreline, so its normal is that turned 90.
     normal = FreeCAD.Vector(-math.sin(half_angle), math.cos(half_angle), 0)
     one_pitch = half + [edge.mirror(FreeCAD.Vector(0, 0, 0), normal)
                         for edge in half]
@@ -159,10 +153,9 @@ def create_sprocket(chain, teeth, strands=1, bore_diameter=10.0,
                 f"{chain} at {teeth} teeth is too small for a duplex web "
                 f"around a {bore_diameter:g} mm bore"
             )
-        # The web only spans the GAP between the plates, overlapping each
-        # by EPS. Sizing it off the transverse pitch instead would run it
-        # a whole EPS past the far plate and make the sprocket wider than
-        # the chain it is cut for.
+        # The web spans only the GAP between plates, overlapping each by EPS.
+        # Sizing it off the transverse pitch would run it past the far plate
+        # and make the sprocket wider than the chain it's cut for.
         gap = transverse - tooth_width
         if gap <= 0:
             raise ValueError(

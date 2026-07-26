@@ -7,9 +7,7 @@ import lib_common
 import standards
 
 
-# ==========================================================================
-# Involute spur gear (ISO 53 / DIN 867)
-# ==========================================================================
+# === Involute spur gear (ISO 53 / DIN 867) ===
 
 def _polar_angle(point):
     return math.atan2(point.y, point.x)
@@ -30,12 +28,9 @@ def _left_flank(geometry, flank_start_radius, samples):
     """
     One tooth flank, for a tooth whose centreline is the +X axis.
 
-    involute_flank_points generates the curve in its natural frame, where
-    it leaves the base circle at polar angle 0 and sweeps anticlockwise by
-    inv(alpha_r). A tooth flank has to do the opposite - the tooth gets
-    THINNER as the radius grows, at angle psi(r) = psi_base - inv(alpha_r)
-    - so the generated curve is mirrored and then swung out to the tooth's
-    half thickness at the base circle.
+    involute_flank_points sweeps anticlockwise from the base circle, but a
+    tooth gets THINNER as radius grows - the opposite - so the curve is
+    mirrored and swung out to the tooth's half thickness at the base circle.
     """
     raw = lib_common.involute_flank_points(
         geometry['base_radius'], flank_start_radius, geometry['tip_radius'], samples)
@@ -47,10 +42,9 @@ def _flank_start_tangent(geometry, flank_start_radius):
     """
     Unit tangent of the flank at its lower end, pointing outward.
 
-    d/dt of the involute is rb*t*(cos t, sin t), so the unit tangent at
-    roll angle t is simply (cos t, sin t) - and at t = 0 that is RADIAL.
-    The involute leaves the base circle along the radius, which is what
-    makes the root fillet below solvable in closed form.
+    Tangent at roll angle t is (cos t, sin t); at t = 0 it is RADIAL, so the
+    involute leaves the base circle along the radius - this is what makes the
+    root fillet below solvable in closed form.
     """
     base_radius = geometry['base_radius']
     t = math.sqrt(max((flank_start_radius / base_radius) ** 2 - 1.0, 0.0))
@@ -60,25 +54,16 @@ def _flank_start_tangent(geometry, flank_start_radius):
 
 def _root_fillet(geometry, flank_start, tangent):
     """
-    Circular fillet tangent to BOTH the flank at its lower end and the
-    root circle. Returns (centre, radius, root_contact_point), or None
-    when no positive-radius fillet exists.
+    Circular fillet tangent to BOTH the flank lower end and the root circle.
+    Returns (centre, radius, root_contact_point), or None if none with
+    positive radius exists.
 
-    Solved in closed form rather than by chasing tangency numerically.
-    The centre must sit at rho from the flank, so C = P0 + rho*N for a
-    unit normal N, and at rr + rho from the gear axis for the root circle,
-    so |C| = rr + rho. Expanding the second with the first gives
-
+    Closed-form tangency solve: centre at rho from the flank (C = P0 + rho*N)
+    and rr + rho from the axis (|C| = rr + rho) gives
         rho = (rr^2 - r0^2) / (2 * (P0 . N - rr))
-
-    with r0 = |P0|. Both normals are tried and the one that puts the
-    fillet in the tooth GAP wins; the other mirrors it into the tooth.
-
-    Note what this implies: with the flank starting at the base circle the
-    fillet radius is not a free choice at all, it is forced by tangency.
-    Above roughly 41 teeth the base circle falls inside the root circle,
-    the flank reaches the root on its own, and rho comes out as zero - so
-    _flank_start_radius lifts the start slightly to leave room for one.
+    with r0 = |P0|. Both normals are tried; the one placing the fillet in the
+    tooth GAP wins. With the flank at the base circle rho is forced by
+    tangency, not free - see _flank_start_radius for the >~41-teeth case.
     """
     root_radius = geometry['root_radius']
     r0 = flank_start.Length
@@ -94,8 +79,8 @@ def _root_fillet(geometry, flank_start, tangent):
             continue
 
         centre = flank_start + normal * radius
-        # Keep the fillet on the gap side, i.e. further round than the
-        # flank itself. The other root lies inside the tooth body.
+        # Keep the fillet on the gap side (further round than the flank); the
+        # other root lies inside the tooth body.
         if _polar_angle(centre) <= _polar_angle(flank_start):
             continue
         if best is None or radius < best[1]:
@@ -109,12 +94,11 @@ def _flank_start_radius(geometry, module, root_fillet_factor):
     """
     Radius at which the involute flank begins.
 
-    Normally the base circle, because the involute does not exist inside
-    it. Past about 41 teeth the base circle sinks below the root circle
-    and the flank would run all the way down and meet the root at a sharp
-    corner - a stress raiser a real hobbed gear never has, because the
-    hob's rounded tip cuts a trochoid there. Lifting the start a little
-    leaves room for a fillet to be fitted instead.
+    Normally the base circle (the involute does not exist inside it). Past
+    ~41 teeth the base circle sinks below the root circle and the flank would
+    meet the root at a sharp corner - a stress raiser a real hobbed gear
+    avoids via the hob's trochoidal tip. Lift the start to leave room for a
+    fillet instead.
     """
     base_radius = geometry['base_radius']
     root_radius = geometry['root_radius']
@@ -129,15 +113,12 @@ def _gear_outline_wire(geometry, module, root_fillet_factor, samples):
     """
     The COMPLETE outer profile of the gear as one closed wire.
 
-    This is the whole point of the rewrite. The gear this replaced cut a
-    trapezoid per tooth with a boolean, so a 100 tooth gear costs 100
-    boolean operations and every one of them is a chance to fail. Here
-    the entire outline is one wire, turned into one face and extruded
-    once, so tooth count costs almost nothing.
+    Point of the rewrite: the old gear cut a trapezoid per tooth, so N teeth
+    cost N booleans and N chances to fail. Here the whole outline is one wire,
+    one face, one extrude - tooth count costs almost nothing.
 
-    Anticlockwise, per tooth: right fillet, right flank out to the tip,
-    tip arc, left flank back down, left fillet, then the root arc across
-    the gap to the next tooth.
+    Anticlockwise, per tooth: right fillet, right flank to tip, tip arc, left
+    flank down, left fillet, then the root arc across the gap to the next.
     """
     tip_radius = geometry['tip_radius']
     root_radius = geometry['root_radius']
@@ -157,14 +138,10 @@ def _gear_outline_wire(geometry, module, root_fillet_factor, samples):
     else:
         fillet_centre, fillet_radius, left_root_contact = fillet
 
-        # Where the fillet reaches the root circle beyond the gap
-        # centreline, the fillets from the two teeth either side of the
-        # gap run into each other. That is not an error - it is a
-        # FULL FILLET ROOT, which is what a real gear has whenever the
-        # dedendum is deep relative to the tooth spacing, i.e. at low
-        # tooth counts. There is simply no flat root left between the
-        # teeth, so the two fillets are trimmed where they cross the
-        # centreline and the root arc is dropped.
+        # If the fillet reaches the root beyond the gap centreline, the two
+        # neighbouring fillets meet: a FULL FILLET ROOT (deep dedendum / low
+        # tooth count), with no flat root left. Trim both at the centreline
+        # and drop the root arc.
         half_pitch = angular_pitch / 2.0
         if _polar_angle(left_root_contact) >= half_pitch:
             crossing = _fillet_centreline_crossing(
@@ -189,7 +166,7 @@ def _gear_outline_wire(geometry, module, root_fillet_factor, samples):
         def place(point, extra=0.0):
             return _rotate_2d(point, offset + extra)
 
-        # 1. Right fillet, from the root circle up to the flank.
+        # Right fillet, root circle up to the flank.
         if fillet_radius is not None:
             centre = place(_mirror_x(fillet_centre))
             start = place(right_root_contact)
@@ -198,19 +175,19 @@ def _gear_outline_wire(geometry, module, root_fillet_factor, samples):
                 (start - centre) + (end - centre)).normalize() * fillet_radius
             edges.append(Part.Arc(start, middle, end).toShape())
 
-        # 2. Right flank, root to tip.
+        # Right flank, root to tip.
         edges.append(_flank_edge([place(p) for p in right_flank]))
 
-        # 3. Tip arc, across the top of the tooth through the centreline.
+        # Tip arc, across the top through the centreline.
         tip_right = place(right_flank[-1])
         tip_left = place(left_flank[-1])
         tip_middle = place(FreeCAD.Vector(tip_radius, 0, 0))
         edges.append(Part.Arc(tip_right, tip_middle, tip_left).toShape())
 
-        # 4. Left flank, tip back down to the root.
+        # Left flank, tip back down to the root.
         edges.append(_flank_edge([place(p) for p in reversed(left_flank)]))
 
-        # 5. Left fillet, back down onto the root circle.
+        # Left fillet, back down onto the root circle.
         if fillet_radius is not None:
             centre = place(fillet_centre)
             start = place(left_flank[0])
@@ -219,10 +196,8 @@ def _gear_outline_wire(geometry, module, root_fillet_factor, samples):
                 (start - centre) + (end - centre)).normalize() * fillet_radius
             edges.append(Part.Arc(start, middle, end).toShape())
 
-        # 6. Root arc across the gap. Its midpoint is on the gap
-        #    centreline, half an angular pitch from the tooth centreline.
-        #    Skipped on a full fillet root, where the two fillets already
-        #    meet on that centreline and there is no flat root to draw.
+        # Root arc across the gap, midpoint on the gap centreline. Skipped on
+        # a full fillet root, where the two fillets already meet there.
         if has_root_arc:
             gap_start = place(left_root_contact)
             gap_end = place(right_root_contact, angular_pitch)
@@ -239,14 +214,12 @@ def _gear_outline_wire(geometry, module, root_fillet_factor, samples):
 
 def _fillet_centreline_crossing(centre, radius, angle):
     """
-    Where the fillet circle crosses the ray at 'angle' from the origin -
-    the point at which a full fillet root meets its mirror image from the
-    neighbouring tooth.
+    Where the fillet circle crosses the ray at 'angle' - where a full fillet
+    root meets its mirror from the neighbouring tooth.
 
-    Substituting P = s * direction into |P - C| = radius gives a
-    quadratic in s. The smaller positive root is the crossing nearer the
-    gear axis, which is the bottom of the root; the larger one is on the
-    far side of the fillet circle and would turn the profile inside out.
+    P = s * direction into |P - C| = radius gives a quadratic in s. The
+    smaller positive root is the bottom of the root; the larger one is on the
+    far side of the circle and would turn the profile inside out.
     """
     direction = FreeCAD.Vector(math.cos(angle), math.sin(angle), 0)
     projection = direction.dot(centre)
@@ -272,12 +245,10 @@ def _finish_gear_body(body, geometry, module, bore_diameter, hub_diameter,
                       hub_length, lightening_holes, keyway_width, keyway_depth,
                       face_width):
     """
-    Everything a gear blank needs once its teeth exist: hub, lightening
-    holes, bore and keyway.
+    Add hub, lightening holes, bore and keyway to a toothed blank.
 
-    Shared by the spur and helical gears, which differ only in how the
-    toothed body is made - one extrudes its transverse profile, the other
-    twists it.
+    Shared by spur and helical gears, which differ only in how the toothed
+    body is made (extrude vs twist).
     """
     total_length = face_width + hub_length
     if hub_diameter > 0 and hub_length > 0:
@@ -304,22 +275,14 @@ def create_helical_gear(normal_module, num_teeth, helix_angle, face_width,
     """
     Involute helical gear to ISO 53.
 
-    The tooth is the same involute as a spur gear's, drawn in the
-    TRANSVERSE plane - see standards.helical_gear_geometry for why that
-    means the transverse module and not the normal one - and then twisted
-    along the face width instead of extruded straight.
+    Same involute as a spur gear, drawn in the TRANSVERSE plane (hence the
+    transverse module, not the normal - see standards.helical_gear_geometry)
+    and twisted along the face width rather than extruded straight. The twist
+    theta = b * tan(beta) / r_pitch is lofted through enough sections to
+    follow the helix rather than shear straight between the ends.
 
-    The twist follows from the helix angle: a helix at angle beta on the
-    pitch cylinder advances b axially while turning through
-
-        theta = b * tan(beta) / r_pitch
-
-    and the profile is lofted through enough intermediate sections to
-    follow that rather than shearing linearly between the two ends.
-
-    hand - 'right' or 'left'. A right-hand gear meshes with a left-hand
-    one of the same helix angle on a parallel shaft, so the hand is not
-    cosmetic and belongs on the drawing.
+    hand - 'right' or 'left'. A right-hand gear meshes with a left-hand one on
+    a parallel shaft, so hand is not cosmetic and belongs on the drawing.
     """
     geometry = standards.helical_gear_geometry(
         normal_module, num_teeth, helix_angle, pressure_angle, profile_shift)
@@ -347,8 +310,7 @@ def create_helical_gear(normal_module, num_teeth, helix_angle, face_width,
         twist = -twist
 
     # One section per few degrees of twist: enough to follow the helix
-    # rather than shear straight between the ends, without lofting
-    # through more wires than the shape needs.
+    # without lofting through more wires than the shape needs.
     sections = max(3, int(abs(math.degrees(twist)) / 4.0) + 2)
 
     wires = []
@@ -381,23 +343,17 @@ def create_involute_spur_gear(module, num_teeth, face_width, bore_diameter,
     """
     Involute spur gear to ISO 53 / DIN 867.
 
-    Replaces an earlier gear whose teeth were trapezoids: an approximation
-    that looks like a gear and will not mesh like one, because the constant
-    velocity ratio a real gear drive depends on comes specifically from the
-    involute flank shape.
+    Replaces an earlier trapezoidal-tooth gear: that looks like a gear but
+    will not mesh like one, since the constant velocity ratio comes from the
+    involute flank shape specifically.
 
     module            - tooth size; pitch diameter = module * num_teeth
-    num_teeth         - tooth count
-    face_width        - thickness of the gear body
-    bore_diameter     - shaft bore, cut through body and hub
-    hub_diameter      - 0 for a plain disc gear
-    hub_length        - how far the hub stands proud of the +Z face
     pressure_angle    - degrees; 20 is standard, 14.5 is legacy
-    profile_shift     - x in modules; positive shifts the tooth outward and
-                        is how a gear with few teeth avoids undercutting
+    profile_shift     - x in modules; positive shifts the tooth outward, how a
+                        gear with few teeth avoids undercutting
     lightening_holes  - holes through the web; 0 for none, skipped
-                        automatically when the web is too narrow to take them
-    keyway_width/_depth - 0 for none; normally filled in from DIN 6885 by
+                        automatically when the web is too narrow
+    keyway_width/_depth - 0 for none; normally from DIN 6885 via
                         standards.derive_spur_gear
     root_fillet_factor - hob tip rounding in modules, used only where the
                         fillet is not already forced by tangency
@@ -417,24 +373,23 @@ def create_involute_spur_gear(module, num_teeth, face_width, bore_diameter,
     if hub_diameter and hub_diameter <= bore_diameter:
         raise ValueError("Hub diameter must be larger than the bore")
 
-    # 1. The teeth: one wire, one face, one extrude.
+    # Teeth: one wire, one face, one extrude.
     body = Part.Face(_gear_outline_wire(
         geometry, module, root_fillet_factor, flank_samples)
     ).extrude(FreeCAD.Vector(0, 0, face_width))
 
-    # 2. Hub, standing proud of the +Z face. Overlaps into the body rather
-    #    than sitting flush on it, so the fuse has a clean intersection.
+    # Hub, proud of the +Z face. Overlaps into the body (not flush) so the
+    # fuse has a clean intersection.
     total_length = face_width + hub_length
     if hub_diameter > 0 and hub_length > 0:
         body = body.fuse(Part.makeCylinder(hub_diameter / 2.0, total_length))
 
-    # 3. Lightening holes, before the bore so the web width is measured
-    #    against solid material.
+    # Lightening holes before the bore, so web width is measured against solid.
     if lightening_holes:
         body = _cut_lightening_holes(body, geometry, module, bore_diameter,
                                      hub_diameter, lightening_holes, face_width)
 
-    # 4. Bore and keyway, cut through body and hub together as one tool.
+    # Bore and keyway, cut through body and hub as one tool.
     bore = Part.makeCylinder(bore_diameter / 2.0, total_length + 2 * EPS,
                              FreeCAD.Vector(0, 0, -EPS))
     if keyway_width > 0 and keyway_depth > 0:
@@ -449,10 +404,9 @@ def create_involute_spur_gear(module, num_teeth, face_width, bore_diameter,
 def _cut_lightening_holes(body, geometry, module, bore_diameter,
                           hub_diameter, count, face_width):
     """
-    Ring of holes through the web, or the body untouched when there is no
-    room for them. Silently skipping is deliberate: the hole count is a
-    convenience, and refusing to build an otherwise valid gear because a
-    cosmetic feature does not fit would be the wrong trade.
+    Ring of holes through the web, or the body untouched when there is no room.
+    Silently skipping is deliberate: the hole count is a convenience, and
+    refusing an otherwise valid gear over a cosmetic feature is the wrong trade.
     """
     inner = max(hub_diameter, bore_diameter) / 2.0
     # Leave a rim of one module under the tooth roots.
@@ -475,35 +429,30 @@ def _cut_lightening_holes(body, geometry, module, bore_diameter,
         origin=FreeCAD.Vector(0, 0, 0)))
 
 
-# ==========================================================================
-# Synchronous (timing) belt pulley
-# ==========================================================================
+# === Synchronous (timing) belt pulley ===
 
 def _pulley_outline_wire(groove, teeth):
     """
     Complete outer profile of a timing pulley as one closed wire.
 
-    Same construction as the gear: build the whole outline once and
-    extrude it, rather than cutting a groove per tooth.
-
-    Anticlockwise, per tooth: the groove, then the land arc across to the
-    next one. Everything is laid out for a groove centred on +X and then
-    rotated into place, so there is only one groove shape to get right.
+    Same construction as the gear: whole outline once, then extrude, rather
+    than a groove-per-tooth boolean. Anticlockwise per tooth: groove, then the
+    land arc to the next. The groove is laid out on +X and rotated into place,
+    so there is only one groove shape to get right.
     """
     angular_pitch = 2.0 * math.pi / teeth
     outside_radius = groove['outside_radius']
     breakout = groove['breakout_x']
     half_width = groove['half_width']
 
-    # Where the groove breaks out of the outside diameter, for a groove
-    # centred on the +X axis.
+    # Where the groove breaks out of the outside diameter (groove on +X).
     right = FreeCAD.Vector(breakout, -half_width, 0)
     left = FreeCAD.Vector(breakout, half_width, 0)
 
     if groove['form'] == 'curvilinear':
-        # One arc, bottoming out on the tooth centreline. Passing the
-        # deepest point to a three-point arc picks the major arc for
-        # free - the minor one would bulge outward into the belt.
+        # One arc bottoming out on the centreline. Passing the deepest point
+        # to a 3-point arc picks the major arc; the minor one would bulge
+        # outward into the belt.
         deepest = FreeCAD.Vector(groove['root_radius'], 0, 0)
         groove_edges = [Part.Arc(right, deepest, left).toShape()]
     else:
@@ -523,8 +472,8 @@ def _pulley_outline_wire(groove, teeth):
         for edge in groove_edges:
             edges.append(_rotate_shape(edge, offset))
 
-        # Land: the arc of untouched outside diameter carrying on to the
-        # next groove. Its midpoint sits half a pitch further round.
+        # Land: arc of untouched outside diameter to the next groove,
+        # midpoint half a pitch further round.
         land_start = _rotate_2d(left, offset)
         land_end = _rotate_2d(right, offset + angular_pitch)
         land_middle = _rotate_2d(
@@ -552,22 +501,14 @@ def create_timing_pulley(profile, teeth, belt_width, bore_diameter,
     """
     Synchronous (timing) belt pulley - HTD, GT or T profile.
 
-    The dimension that decides whether this is a real pulley or a
-    convincing-looking wrong one is the PITCH LINE DIFFERENTIAL. A timing
-    belt's pitch line runs through its steel cords, above the root of its
-    teeth, so it sits OUTSIDE the pulley. The pulley's outside diameter is
-    therefore SMALLER than its pitch diameter:
-
-        pitch diameter   = pitch * teeth / pi
-        outside diameter = pitch diameter - 2 * PLD
-
-    Get that backwards and the belt still fits, the drive still turns, and
-    the ratio and centre distance are both quietly wrong. See
-    standards.pulley_diameters.
+    Critical dimension is the PITCH LINE DIFFERENTIAL: the belt's pitch line
+    runs through its cords, above the tooth roots, so it sits OUTSIDE the
+    pulley and the outside diameter is SMALLER than the pitch diameter:
+        outside diameter = pitch diameter - 2 * PLD   (pitch dia = pitch*teeth/pi)
+    Get it backwards and the belt still fits but the ratio and centre distance
+    are quietly wrong. See standards.pulley_diameters.
 
     profile        - 'HTD3M' | 'HTD5M' | 'HTD8M' | 'GT2' | 'T5' | 'T10'
-    teeth          - tooth count
-    belt_width     - width of the toothed rim
     flange_style   - 'both' | 'one' | 'none'; flanges keep the belt on
     keyway_*       - normally from DIN 6885 via the derive hook
 
@@ -589,12 +530,12 @@ def create_timing_pulley(profile, teeth, belt_width, bore_diameter,
     if flange_style not in ('both', 'one', 'none'):
         raise ValueError("flange_style must be 'both', 'one' or 'none'")
 
-    # 1. Toothed rim: one wire, one face, one extrude.
+    # Toothed rim: one wire, one face, one extrude.
     body = Part.Face(_pulley_outline_wire(groove, int(teeth))).extrude(
         FreeCAD.Vector(0, 0, belt_width))
 
-    # 2. Flanges. 'one' puts it on the -Z side, leaving the hub face
-    #    clear, which is how a single-flanged pulley is normally fitted.
+    # Flanges. 'one' puts it on the -Z side, leaving the hub face clear, as a
+    # single-flanged pulley is normally fitted.
     flanges = {'both': (True, True), 'one': (True, False), 'none': (False, False)}
     bottom_flange, top_flange = flanges[flange_style]
 
@@ -614,13 +555,13 @@ def create_timing_pulley(profile, teeth, belt_width, bore_diameter,
     bottom = -flange_thickness if bottom_flange else 0.0
     top = belt_width + (flange_thickness if top_flange else 0.0)
 
-    # 3. Hub, standing proud of the +Z face past any flange there.
+    # Hub, proud of the +Z face past any flange there.
     if hub_diameter > 0 and hub_length > 0:
         top = belt_width + hub_length
         body = body.fuse(Part.makeCylinder(
             hub_diameter / 2.0, top - bottom, FreeCAD.Vector(0, 0, bottom)))
 
-    # 4. Bore and keyway, through rim, flanges and hub as one tool.
+    # Bore and keyway, through rim, flanges and hub as one tool.
     length = top - bottom
     bore = Part.makeCylinder(bore_diameter / 2.0, length + 2 * EPS,
                              FreeCAD.Vector(0, 0, bottom - EPS))
@@ -633,9 +574,7 @@ def create_timing_pulley(profile, teeth, belt_width, bore_diameter,
     return lib_common.finish(body)
 
 
-# ==========================================================================
-# Legacy
-# ==========================================================================
+# === Legacy ===
 
 def create_v_belt_pulley(profile, grooves, datum_diameter, outside_diameter,
                          root_diameter, groove_angle, datum_width, top_width,
@@ -646,20 +585,17 @@ def create_v_belt_pulley(profile, grooves, datum_diameter, outside_diameter,
     """
     ISO 4183 / DIN 2211 V-belt pulley.
 
-    Specified from the DATUM diameter, not the outside diameter. The
-    datum line is where the belt's neutral layer runs, so it is what sets
-    the drive ratio; the outside diameter falls out of it. The old
-    version of this function took an outside diameter and a groove angle,
-    depth and width typed in by hand, which could describe a groove no
-    belt on the market fits.
+    Specified from the DATUM diameter (where the belt's neutral layer runs, so
+    it sets the drive ratio), not the outside diameter which falls out of it.
+    The old version took an outside diameter and hand-typed groove angle/depth/
+    width, which could describe a groove no real belt fits.
 
-    Every argument normally arrives already worked out by
-    standards.derive_v_belt_pulley. They stay explicit so the function
-    can be driven directly and so nothing here has to know the tables.
+    Arguments normally arrive worked out by standards.derive_v_belt_pulley, but
+    stay explicit so the function can be driven directly.
 
-    Grooves are spaced 'groove_pitch' apart with 'edge_distance' from the
-    outermost groove centre to each face, which is what sets the face
-    width - a two-groove SPA pulley is 35 mm wide because 15 + 2x10 is.
+    Grooves are 'groove_pitch' apart with 'edge_distance' from the outermost
+    groove centre to each face, which sets the face width - a two-groove SPA
+    pulley is 35 mm wide because 15 + 2x10 is.
     """
     if grooves < 1:
         raise ValueError("A pulley needs at least one groove")
@@ -672,15 +608,14 @@ def create_v_belt_pulley(profile, grooves, datum_diameter, outside_diameter,
             f"The groove root at {root_diameter:g} reaches the "
             f"{max(bore_diameter, hub_diameter):g} bore or hub")
 
-    # 1. Body, and the hub standing proud of the +Z face.
+    # Body, and the hub proud of the +Z face.
     body = Part.makeCylinder(outside_diameter / 2.0, face_width)
     if hub_diameter > 0 and hub_length > 0:
         body = body.fuse(Part.makeCylinder(hub_diameter / 2.0,
                                            face_width + hub_length))
 
-    # 2. The grooves. Each is a trapezoid revolved about the axis:
-    #    top_width at the outside diameter, datum_width at the datum
-    #    line, closing to root_width at the bottom.
+    # Grooves: each a trapezoid revolved about the axis - top_width at the
+    # outside diameter, datum_width at the datum line, root_width at bottom.
     half = math.tan(math.radians(groove_angle / 2.0))
     root_width = datum_width - 2.0 * below_datum * half
     if root_width <= 0:
@@ -704,9 +639,8 @@ def create_v_belt_pulley(profile, grooves, datum_diameter, outside_diameter,
                                          FreeCAD.Vector(0, 0, 1), 360)
         body = body.cut(cutter)
 
-    # 3. Bore and keyway, cut through body and hub as one tool. The
-    #    keyway comes from DIN 6885 via lib_common now rather than from
-    #    two numbers typed in by hand.
+    # Bore and keyway, cut through body and hub as one tool. Keyway now comes
+    # from DIN 6885 via lib_common, not two hand-typed numbers.
     total = face_width + (hub_length if hub_diameter > 0 else 0.0)
     bore = Part.makeCylinder(bore_diameter / 2.0, total + 2 * EPS,
                              FreeCAD.Vector(0, 0, -EPS))

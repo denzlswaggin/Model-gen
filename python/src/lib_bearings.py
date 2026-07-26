@@ -1,18 +1,16 @@
 """
 Rolling bearings.
 
-The first MULTI-BODY part in this catalog. A bearing is not one solid
-and must not be modelled as one: the rings turn relative to each other,
-so fusing them would be a picture of a seized bearing. It comes back as
-a compound of separate solids - inner ring, outer ring, then one per
-ball - which STEP carries as separate MANIFOLD_SOLID_BREP entities and
-which the drawing code sections body by body.
+The first MULTI-BODY part in this catalog. A bearing must not be one
+solid: the rings turn relative to each other, so fusing them would be a
+picture of a seized bearing. It comes back as a compound of separate
+solids - inner ring, outer ring, one per ball - which STEP carries as
+separate MANIFOLD_SOLID_BREP entities and the drawing code sections body
+by body.
 
-That last point is why the multi-body shape matters on paper as well as
-in the model: drafting convention hatches adjacent components in
-OPPOSITE directions, and leaves rolling elements unhatched entirely,
-the same way it leaves shafts and bolts. None of that is expressible if
-the bearing is one lump.
+That matters on paper too: drafting convention hatches adjacent
+components in OPPOSITE directions and leaves rolling elements unhatched
+entirely - none of which is expressible if the bearing is one lump.
 """
 
 import math
@@ -24,15 +22,13 @@ import lib_common
 import standards
 from core_tools import EPS
 
-# How deep the raceway groove is cut into each ring, as a fraction of the
-# ball diameter. A real groove takes about a third of the ball, which is
-# what gives a deep groove bearing its axial capacity - too shallow and
-# it becomes a radial-only bearing, too deep and the ring cannot be
-# assembled.
+# Raceway groove depth per ring, as a fraction of ball diameter. ~1/3 gives
+# a deep groove bearing its axial capacity: too shallow is radial-only, too
+# deep and the ring cannot be assembled.
 GROOVE_DEPTH_RATIO = 0.30
 
-# The groove is cut very slightly larger than the ball so the two are not
-# coincident surfaces. Real bearings do this too, as osculation.
+# Groove cut slightly larger than the ball so the surfaces aren't coincident.
+# Real bearings do this too, as osculation.
 GROOVE_CLEARANCE = 1.03
 
 
@@ -91,9 +87,8 @@ def create_ball_bearing(designation='6205', shields='open', clearance=0.0):
             centre_height)))
 
     if shields.lower() in ('zz', '2rs'):
-        # A thin disc bridging the rings at each face. Kept clear of both
-        # lands by a whisker so it stays a separate body rather than
-        # fusing itself to a ring.
+        # Thin disc bridging the rings at each face. Kept clear of both lands
+        # by a whisker so it stays a separate body, not fused to a ring.
         thickness = max(0.5, width * 0.06)
         for face_z in (0.0, width - thickness):
             disc = Part.makeCylinder(pitch_radius + land - 0.15, thickness,

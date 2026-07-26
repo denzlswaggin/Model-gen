@@ -1,27 +1,15 @@
 """
-Single source of truth for every part this generator can build.
-
-This module is deliberately FreeCAD-free at import time: it holds only data
-plus dotted references to the geometry functions, so it can be imported by
-LabVIEW's own plain-CPython session *and* by freecad_worker.py running
-inside FreeCAD's interpreter.
-
-Adding a new part is a two-step job with no LabVIEW edit at all:
-  1. Write the geometry function in one of the lib_*.py modules.
-  2. Add an entry to CATALOG below.
-
-LabVIEW builds its Category / Part combo boxes and its parameter guide by
-asking labview_api at startup, so a new entry shows up on the next run
-with no file to regenerate and nothing to rebuild.
+Add a part with no LabVIEW edit: write the geometry function in a lib_*.py
+module, then add a CATALOG entry. LabVIEW rebuilds its combo boxes and
+parameter guide from labview_api at startup, so it shows up on the next run.
 """
 
 import importlib
 
 CONFIG_VERSION = 1
 
-# Display order of the categories in the LabVIEW "Category" combo box.
-# A part whose "category" is not listed here is appended under its own
-# heading, so a typo shows up in the UI instead of silently vanishing.
+# Display order of the LabVIEW "Category" combo box. An unlisted category is
+# appended under its own heading, so a typo shows in the UI instead of vanishing.
 CATEGORY_ORDER = [
     'Fasteners',
     'Shafts & Flanges',
@@ -52,58 +40,42 @@ METRIC_SIZES = ['M4', 'M5', 'M6', 'M8', 'M10']
 
 
 # Every entry:
-#   label       - human readable name shown in the LabVIEW part combo box
+#   label       - name shown in the LabVIEW part combo box
 #   category    - must appear in CATEGORY_ORDER
-#   factory     - "module:function", resolved lazily so plain CPython can
-#                 import this file without FreeCAD present
-#   sharp       - True  -> export via MeshPart (crisp edges in the LabVIEW
-#                          3D Picture control)
-#                 False -> shape.exportStl (smoother on curved parts)
-#   drawing     - True  -> also attempt a TechDraw PDF for this part
-#   thread_note - optional str.format template evaluated against the
-#                 parameter values, printed on the drawing
-#   derive      - optional "module:function" that expands the handful of
-#                 parameters the UI collects into the full argument set the
-#                 geometry function takes. See resolve_args below. Lets a
-#                 part offer a designation ('08B', 'HTD5M') plus a few
-#                 dimensions instead of 25 raw numbers.
-#                 MUST live in a FreeCAD-free module (standards.py): the
-#                 hook also runs inside labview_api.validate, which loads
-#                 in LabVIEW's own Python session where FreeCAD is absent.
-#                 The cut plane is XZ, so this only suits a part whose
-#                 axis is Z. A pillow block's bore runs along Y, and
-#                 cutting it here would slice ACROSS the bore instead of
-#                 along it - hence no section on that one.
-#                 A SOLID SHAFT is never sectioned lengthwise, by the
-#                 same convention that leaves teeth, keys and bolts
-#                 unhatched - it is shown as an outside view, and its
-#                 keyway and circlip groove are visible there anyway.
-#   section     - True -> the front view is drawn as a longitudinal
-#                 SECTION through the axis, hatched. Anything internal -
-#                 a bore, a keyway, a hub recess - then reads off the cut
-#                 face instead of being hidden behind the outside, which
-#                 is what drafting practice asks for on a rotational part.
-#   hatch_limit - optional "module:function" giving the radius the
-#                 section hatching stops at. Teeth are never sectioned,
-#                 so on a toothed part it returns the root radius: the
-#                 teeth are still drawn, just left unhatched.
-#   fits        - optional {parameter name: ISO 286 class}. A dimension
-#                 whose value came from that parameter is drawn with the
-#                 class appended: bore_diameter H7 gives "20 H7".
-#                 General tolerances do not apply to mating features, so
-#                 anything that locates another part needs one of these.
-#   runout      - optional ISO 1101 circular runout allowance for the
-#                 working surfaces about the bore axis, in mm. A gear
-#                 cut true but bored off centre still runs out.
-#   data_table  - optional "module:function" returning [(label, value)]
-#                 for the drawing's cutting-data table. A gear or
-#                 sprocket drawing is expected to carry one: you cannot
-#                 put a dimension arrow on "module 2".
-#   deflection  - optional (linear, angular) mesh fineness override for the
-#                 STL. Omitted means core_tools picks the default. Coarsen
-#                 it on high tooth counts or the LabVIEW 3D preview crawls.
+#   factory     - "module:function", resolved lazily so plain CPython imports
+#                 this file without FreeCAD present
+#   sharp       - True -> export via MeshPart (crisp edges); False ->
+#                 shape.exportStl (smoother on curved parts)
+#   drawing     - True -> also attempt a TechDraw PDF for this part
+#   thread_note - optional str.format template over the params, printed on drawing
+#   derive      - optional "module:function" expanding the few UI params into the
+#                 full geometry-function args (see resolve_args). Lets a part offer
+#                 a designation ('08B', 'HTD5M') plus a few dims, not 25 raw numbers.
+#                 MUST live in a FreeCAD-free module (standards.py): it also runs in
+#                 labview_api.validate under LabVIEW's Python, where FreeCAD is absent.
+#   section     - True -> front view drawn as a longitudinal SECTION through the axis,
+#                 hatched, so internal bores/keyways/recesses read off the cut face
+#                 (drafting practice for rotational parts). Cut plane is XZ, so only
+#                 suits a Z-axis part: a pillow block's bore runs along Y and would be
+#                 sliced across, hence no section there. A solid shaft is never
+#                 sectioned lengthwise (same convention that leaves teeth/keys/bolts
+#                 unhatched) - shown as an outside view, keyway and groove visible anyway.
+#   hatch_limit - optional "module:function" giving the radius section hatching stops
+#                 at. Teeth are never sectioned, so on a toothed part it returns the
+#                 root radius: teeth still drawn, just unhatched.
+#   fits        - optional {param name: ISO 286 class}. A dimension from that param is
+#                 drawn with the class appended (bore_diameter H7 -> "20 H7"). General
+#                 tolerances don't apply to mating features, so anything locating
+#                 another part needs one.
+#   runout      - optional ISO 1101 circular runout allowance (mm) for working surfaces
+#                 about the bore axis. A gear cut true but bored off centre runs out.
+#   data_table  - optional "module:function" returning [(label, value)] for the
+#                 cutting-data table. A gear/sprocket needs one: you cannot put a
+#                 dimension arrow on "module 2".
+#   deflection  - optional (linear, angular) STL mesh override. Omitted -> core_tools
+#                 default. Coarsen on high tooth counts or the 3D preview crawls.
 #   params      - ordered list; index i here IS index i of the LabVIEW
-#                 "Measurements" array, which is what kills the guesswork
+#                 "Measurements" array
 CATALOG = {
     'hex_bolt': {
         'label': 'Hex Bolt',
@@ -138,13 +110,11 @@ CATALOG = {
         'sharp': True,
         'drawing': True,
         'thread_note': 'M{d:g} - 6g',
-        # The shoulder is the ground guiding surface the part exists for,
-        # so it takes a running fit rather than the general tolerance.
-        # ISO 7379 holds the shoulder diameter to f9 - documented across
-        # manufacturer data (Ganter, Kipp, Misumi). The shoulder LENGTH
-        # is left on the general tolerance in the notes: ISO 7379 does
-        # tolerance it, but not to a band I can cite, and inventing one is
-        # how a drawing states a number nobody can stand behind.
+        # The shoulder is the ground guiding surface the part exists for, so it takes
+        # a running fit, not the general tolerance. ISO 7379 holds it to f9 (Ganter,
+        # Kipp, Misumi). Shoulder LENGTH stays on the general tolerance: ISO 7379
+        # tolerances it but not to a citable band, and inventing one states a number
+        # nobody can stand behind.
         'fits': {'ds': 'f9'},
         'params': [
             _f('d', 'Thread diameter', 6.0),
@@ -182,16 +152,11 @@ CATALOG = {
         'dimensions': 'drawing_schemes:dimension_flanged_shaft',
         'sharp': False,
         'drawing': True,
-        # The shaft is the part's locating feature - it is what enters a
-        # bore, a bearing or a bush - so it cannot fall back on the
-        # general tolerance. ISO 2768-m at 16 mm is +/-0.2, which is
-        # wider than most bearing seats are allowed to move in total; a
-        # shaft made anywhere in that band is not a shaft anybody can fit.
-        #
-        # h7 rather than a tighter class because this is a GENERIC shaft:
-        # h7 is the unit-shaft basis, so a designer picking the mating
-        # bore (H7 clearance, K7 transition, P7 press) gets whichever fit
-        # they want without this part having to know which.
+        # The shaft is the locating feature (enters a bore/bearing/bush), so no
+        # general tolerance: ISO 2768-m at 16 mm is +/-0.2, wider than most bearing
+        # seats allow. h7 (not tighter) because it is GENERIC: h7 is the unit-shaft
+        # basis, so a designer picking the mating bore (H7/K7/P7) gets any fit without
+        # this part knowing which.
         'fits': {'shaft_radius': 'h7'},
         'params': [
             _f('flange_radius', 'Flange radius', 20.0),
@@ -204,9 +169,8 @@ CATALOG = {
         'category': 'Shafts & Flanges',
         'factory': 'lib_shafts:create_stepped_shaft',
         'derive': 'standards:derive_stepped_shaft',
-        # sharp=True is not about crisp edges here, it is the only path
-        # with working mesh control: exportStl ignores its tolerance and
-        # turns this shaft into a 5.5 MB STL. See core_tools.
+        # sharp=True here is for mesh control, not edges: exportStl ignores its
+        # tolerance and turns this shaft into a 5.5 MB STL. See core_tools.
         'sharp': True,
         'deflection': (0.05, 0.3),
         'drawing': True,
@@ -214,10 +178,9 @@ CATALOG = {
         'dimensions': 'drawing_schemes:dimension_stepped_shaft',
         'data_table': 'standards:shaft_drawing_data',
         'params': [
-            # Steps run from the z=0 end upward. A diameter of 0 ends the
-            # shaft, which is how a flat array carries a variable number
-            # of steps. The defaults are a typical small gearbox shaft:
-            # bearing seat, gear seat, bearing seat.
+            # Steps run from z=0 upward; diameter 0 ends the shaft, letting a flat
+            # array carry a variable step count. Defaults are a typical small gearbox
+            # shaft: bearing seat, gear seat, bearing seat.
             _f('step1_diameter', 'Step 1 diameter', 20.0, minimum=0.0),
             _f('step1_length', 'Step 1 length', 30.0, minimum=0.0),
             _f('step2_diameter', 'Step 2 diameter', 25.0, minimum=0.0),
@@ -343,9 +306,9 @@ CATALOG = {
         'runout': '0.05',
         'fits': {'bore_diameter': 'H7'},
         'data_table': 'standards:gear_drawing_data',
-        # Involute flanks are curved, so the sharp default meshes them very
-        # finely - a high tooth count runs to megabytes and the LabVIEW 3D
-        # preview crawls. This keeps a 100-tooth gear readable and small.
+        # Involute flanks are curved, so the sharp default meshes them finely - a high
+        # tooth count runs to megabytes and the 3D preview crawls. Keeps a 100-tooth
+        # gear small.
         'deflection': (0.02, 0.15),
         'params': [
             _f('module', 'Module (tooth size)', 2.0),
@@ -460,10 +423,8 @@ CATALOG = {
         'runout': '0.05',
         'fits': {'bore_diameter': 'H7'},
         'params': [
-            # Datum diameter, not outside diameter: the datum line is
-            # where the belt's neutral layer runs, so it is what sets the
-            # drive ratio and what a pulley is ordered by. Everything
-            # else about the groove follows from the section.
+            # Datum diameter, not outside: the datum line is where the belt's neutral
+            # layer runs, so it sets the drive ratio and is what a pulley is ordered by.
             _e('profile', 'Belt section', 'SPA',
                ['SPZ', 'SPA', 'SPB', 'SPC', 'Z', 'A', 'B', 'C']),
             _f('datum_diameter', 'Datum (pitch) diameter dw', 100.0),
@@ -482,11 +443,9 @@ CATALOG = {
 
 def get_part(part_id):
     """Return the catalog entry for part_id, or raise a helpful ValueError."""
-    # An empty id is a distinct and very common failure, worth naming
-    # explicitly: LabVIEW's Index Array does NOT error when the array is empty
-    # or the index is out of range - it silently returns the element default,
-    # which for a string array is "". So an empty id almost always means the
-    # caller indexed an ids array that was never populated, not a typo.
+    # Empty id is a distinct, common failure worth naming: LabVIEW's Index Array
+    # returns "" (not an error) on an empty/out-of-range array, so an empty id
+    # usually means the ids array was never populated, not a typo.
     if part_id is None or not str(part_id).strip():
         raise ValueError(
             "Part id is empty. The caller indexed an empty or out-of-range "
@@ -520,11 +479,11 @@ def load_factory(spec):
 
 def coerce_args(spec, raw_args):
     """
-    Turn the list of strings LabVIEW sent into correctly typed positional
-    arguments, validating against the same metadata the UI was built from.
+    Turn LabVIEW's list of strings into typed positional args, validated against
+    the same metadata the UI was built from.
 
-    Returns (call_args, named_values) where named_values maps parameter
-    name -> user value (used for the drawing's parameter block).
+    Returns (call_args, named_values); named_values maps param name -> value,
+    used for the drawing's parameter block.
     """
     params = spec['params']
     if len(raw_args) < len(params):
@@ -563,26 +522,21 @@ def coerce_args(spec, raw_args):
 
 def resolve_args(spec, raw_args):
     """
-    Turn LabVIEW's raw strings into the exact call the geometry function
-    expects. This is THE entry point - both freecad_worker (which builds
-    the shape) and labview_api.validate (which pre-flights it) go through
-    here, so the dialog can never disagree with what the backend does.
+    Turn LabVIEW's raw strings into the exact call the geometry function expects.
+    THE single entry point: both freecad_worker (builds the shape) and
+    labview_api.validate (pre-flights it) go through here, so the dialog can never
+    disagree with the backend.
 
     Returns (call_args, call_kwargs, values):
-      * without a derive hook - positional args, exactly as before
-      * with one              - keyword args from the hook, which is what
-                                decouples UI parameter order from the
-                                geometry function's signature
+      * no derive hook -> positional args
+      * with one       -> keyword args from the hook, decoupling UI param order
+                          from the geometry function's signature
+    'values' is what the drawing's parameter block prints: derived dimensions when
+    present, so a blueprint shows "pitch 12.7, 19 teeth", not "chain 08B".
 
-    'values' is what the drawing's parameter block prints: the derived
-    dimensions when there are any, because a blueprint should show
-    "pitch 12.7, 19 teeth", not "chain 08B".
-
-    Note that a derive hook runs AFTER coerce_args, so its outputs have
-    NOT been through the catalog's min/max checks - a hook that computes
-    an impossible dimension has to raise ValueError itself. Anything else
-    it raises is wrapped, so a typo in a hook surfaces as a readable UI
-    message instead of a bare KeyError.
+    A derive hook runs AFTER coerce_args, so its outputs skip the catalog's min/max
+    checks - a hook computing an impossible dimension must raise ValueError itself.
+    Anything else it raises is wrapped, so a typo surfaces as a readable UI message.
     """
     call_args, values = coerce_args(spec, raw_args)
 
@@ -608,10 +562,9 @@ def resolve_args(spec, raw_args):
 
 def mesh_settings(spec):
     """
-    (linear, angular) STL deflection for this part, or None to let
-    core_tools choose. Fine meshes are the difference between a crisp
-    preview and a multi-megabyte STL that makes the LabVIEW 3D Picture
-    control crawl, so a part with a lot of small features can coarsen it.
+    (linear, angular) STL deflection for this part, or None to let core_tools
+    choose. Fine meshes trade a crisp preview against a multi-megabyte STL that
+    makes the LabVIEW 3D control crawl, so feature-heavy parts can coarsen it.
     """
     deflection = spec.get('deflection')
     if deflection is None:
@@ -631,9 +584,8 @@ def mesh_settings(spec):
 
 def _guide_line(index, param):
     """
-    Pre-compose the exact text LabVIEW shows in the "Parameter guide" row
-    that sits next to row `index` of the Measurements array. Formatting the
-    string here means the block diagram does zero string manipulation.
+    Pre-compose the exact text LabVIEW shows in the "Parameter guide" row beside
+    row `index` of the Measurements array, so the block diagram does no string work.
     """
     text = f"{index + 1}. {param['label']}"
     if param['type'] == 'enum':
@@ -647,10 +599,9 @@ def build_config():
     """
     Build the LabVIEW-facing structure.
 
-    Shaped as ARRAYS OF OBJECTS (never maps keyed by part name) because
-    LabVIEW's native "Unflatten From JSON" needs one fixed cluster type per
-    array. Every key is present on every object and no value is ever null,
-    for the same reason.
+    Shaped as ARRAYS OF OBJECTS (never maps keyed by part name) because LabVIEW's
+    "Unflatten From JSON" needs one fixed cluster type per array. Every key is
+    present on every object and no value is ever null, for the same reason.
     """
     by_category = {}
     for part_id, spec in CATALOG.items():
@@ -693,10 +644,8 @@ def build_config():
 
 
 if __name__ == '__main__':
-    # Running this module is a catalog self-check: it imports every entry,
-    # resolves the metadata the UI is built from, and prints what it found.
-    # It writes nothing - LabVIEW asks labview_api for the catalog at
-    # startup rather than reading a generated file.
+    # Catalog self-check: import every entry, resolve the UI metadata, print it.
+    # Writes nothing - LabVIEW asks labview_api for the catalog at startup.
     config = build_config()
     for category in config['categories']:
         print(f"{category['name']}:")

@@ -1,30 +1,17 @@
 """
 Dimension tables from the engineering standards this generator builds to.
 
-DELIBERATELY FreeCAD-FREE. parts_catalog.py promises it can be imported by
-plain CPython (that is what lets labview_api.py run inside LabVIEW's own
-Python session with no external process), and derive hooks are resolved
-through parts_catalog, so anything a derive hook touches must import
-cleanly without FreeCAD. Keep this module to data plus arithmetic.
+DELIBERATELY FreeCAD-FREE: derive hooks resolve through parts_catalog and run
+inside LabVIEW's own Python (no FreeCAD), so keep this module to data plus
+arithmetic. Every lookup raises ValueError listing the valid options rather
+than returning None - a derive hook runs after coerce_args, so it is the last
+guard between a bad input and nonsense geometry and must fail loudly.
 
-Every lookup raises ValueError with the valid options listed, rather than
-returning None. A derive hook runs AFTER coerce_args has done its min/max
-checking, so it is the last thing standing between a bad input and
-nonsense geometry - it has to fail loudly.
-
---------------------------------------------------------------------------
-On the numbers
---------------------------------------------------------------------------
-Values are nominal dimensions transcribed from the published standards and
-are good for modelling, visualisation and 3D printing. They are NOT a
-substitute for the standard itself: tolerance classes, fits and material
-condition are not represented here at all. Check against the actual
-standard or a supplier catalogue before anything gets manufactured.
-
-Entries marked APPROX are tooth-form details that vary between belt
-manufacturers. They produce a correct-looking and correctly-pitched
-pulley, but verify against your belt supplier's pulley specification
-before cutting metal.
+Values are nominal dimensions transcribed from the published standards: good
+for modelling and 3D printing, but no substitute for the standard (tolerances,
+fits and material condition are absent). Entries marked APPROX are tooth-form
+details that vary between belt manufacturers - verify against your supplier's
+pulley spec before cutting metal.
 """
 
 import math
@@ -68,7 +55,7 @@ def metric_thread(size):
         'pitch': pitch,
         'across_flats': across_flats,
         'head_height': head_height,
-        # ISO 68-1 profile: the minor diameter a tapped hole is modelled at.
+        # ISO 68-1: minor diameter a tapped hole is modelled at.
         'minor_diameter': d - 1.0825 * pitch,
         'pitch_diameter': d - 0.6495 * pitch,
     }
@@ -77,29 +64,24 @@ def metric_thread(size):
 # --------------------------------------------------------------------------
 # ISO 4183 / DIN 2211 - V-belt pulley grooves
 #
-# A V-belt pulley is specified from its DATUM diameter, not its outside
-# diameter. The datum line is where the belt's neutral layer sits, so it
-# is what sets the speed ratio; the outside diameter is a consequence of
-# it and of how far the groove stands proud. Quoting a pulley by its
-# outside diameter - which is what this part used to do - gets the ratio
-# wrong by twice the height above the datum line on every pulley.
+# A V-belt pulley is specified by its DATUM diameter (where the belt's neutral
+# layer sits, so it sets the speed ratio), not its outside diameter. Quoting
+# by outside diameter - which this part used to do - gets the ratio wrong by
+# twice the height above the datum line on every pulley.
 #
 # Per profile:
-#   lw       datum width: the groove width AT the datum diameter
-#   ha       height of the datum line above the groove's outer edge
-#   hf       groove depth BELOW the datum line
-#   e        centre distance between adjacent grooves
-#   f        centre of the outermost groove to the end face
-#   swap     datum diameter at or below which the groove is 34 rather
-#            than 38 degrees. A small pulley bends the belt harder, and
-#            the belt's own section widens as it bends, so the groove has
-#            to close up to keep the flanks in contact.
+#   lw   datum width: groove width AT the datum diameter
+#   ha   height of the datum line above the groove's outer edge
+#   hf   groove depth BELOW the datum line
+#   e    centre distance between adjacent grooves
+#   f    outermost groove centre to end face
+#   swap datum diameter at/below which the groove is 34 not 38 degrees: a
+#        small pulley bends the belt harder, widening its section, so the
+#        groove closes up to keep the flanks in contact.
 #
-# NOT VERIFIED against a supplier catalogue or a physical pulley - these
-# come from the published tables, the same standing caveat as every other
-# dimension table in this file. The root is modelled as a plain trapezoid
-# too: a real groove has a small radius at the bottom which is not
-# dimensioned here.
+# NOT VERIFIED against a supplier catalogue - published-table values, same
+# caveat as every table here. Root modelled as a plain trapezoid (a real
+# groove has a small bottom radius, not dimensioned here).
 # --------------------------------------------------------------------------
 # profile -> (lw, ha, hf, e, f, swap)
 V_BELT_GROOVES = {
@@ -122,8 +104,7 @@ def v_belt_groove(profile, datum_diameter):
     """
     Groove geometry for one V-belt profile at a given datum diameter.
 
-    Everything a pulley drawing has to state, worked out from the two
-    things a user actually chooses: which belt, and what datum diameter.
+    Worked out from the two things a user chooses: belt and datum diameter.
     """
     key = str(profile).strip().upper()
     try:
@@ -139,8 +120,7 @@ def v_belt_groove(profile, datum_diameter):
     angle = 34.0 if datum_diameter <= swap else 38.0
     half = math.tan(math.radians(angle / 2.0))
 
-    # The groove is a trapezoid: lw wide at the datum line, opening out
-    # above it and closing in below.
+    # Trapezoid: lw wide at the datum line, opening above and closing below.
     top_width = lw + 2.0 * ha * half
     root_width = lw - 2.0 * hf * half
     if root_width <= 0:
@@ -185,10 +165,8 @@ def v_belt_pulley_width(profile, grooves):
 
 # --------------------------------------------------------------------------
 # DIN 912 - socket head cap screws
-#
-# Lived in lib_fasteners, which imports FreeCAD, so nothing running in
-# LabVIEW's interpreter could read it - including the drawing schemes.
-# It is a dimension table, so it belongs here with the rest of them.
+# Moved here from lib_fasteners (which imports FreeCAD) so LabVIEW's
+# interpreter and the drawing schemes can read it.
 # --------------------------------------------------------------------------
 # size -> (thread diameter, head diameter, head height, socket across flats)
 SOCKET_HEAD_SCREWS = {
@@ -222,11 +200,8 @@ def socket_head_screw(size):
 # DIN 6885-1 - parallel keys and their keyways
 #   (shaft diameter upper bound, key width b, key height h,
 #    shaft keyway depth t1, hub keyway depth t2)
-#
-# Bands are "over the previous bound, up to and including this one".
-# t1 is measured from the shaft surface inwards; t2 from the bore surface
-# outwards, which is the "depth above bore" the V-belt pulley already asks
-# the user for by hand.
+# Bands are "over the previous bound, up to and including this one". t1 is
+# measured from the shaft surface inwards; t2 from the bore surface outwards.
 # --------------------------------------------------------------------------
 PARALLEL_KEYS = [
     (8.0,    2.0,  2.0,  1.2, 1.0),
@@ -303,10 +278,9 @@ def retaining_ring_groove(shaft_diameter, tolerance=0.5):
     """
     DIN 471 groove for the nearest tabulated shaft size.
 
-    Retaining rings are made for specific nominal shaft diameters, not for
-    arbitrary ones, so this snaps to the nearest listed size and refuses if
-    the shaft is further than 'tolerance' from any of them - a groove cut
-    for the wrong ring is worse than no groove.
+    Rings exist only for specific nominal diameters, so this snaps to the
+    nearest and refuses beyond 'tolerance' - a groove cut for the wrong ring
+    is worse than no groove.
     """
     nearest = min(RETAINING_RINGS_EXTERNAL, key=lambda d: abs(d - shaft_diameter))
     if abs(nearest - shaft_diameter) > tolerance:
@@ -328,12 +302,10 @@ def retaining_ring_groove(shaft_diameter, tolerance=0.5):
 # --------------------------------------------------------------------------
 # ISO 606 - roller chain
 #   designation -> (pitch p, roller diameter d1, inner width b1,
-#                   plate thickness)
-# B series is the European/British range, A series the ANSI one.
+#                   plate thickness, transverse pitch)
+# B series is European/British, A series ANSI. Transverse pitch is the
+# centre distance between the two strands (and tooth plates) of a duplex.
 # --------------------------------------------------------------------------
-# The fifth column is the TRANSVERSE pitch: the centre distance between
-# two strands of a duplex chain, and therefore between the two tooth
-# plates of a duplex sprocket.
 ROLLER_CHAINS = {
     '05B': (8.000,   5.00,  3.00, 0.8,  5.64),
     '06B': (9.525,   6.35,  5.72, 1.3, 10.24),
@@ -366,11 +338,9 @@ def roller_chain(designation):
         'inner_width': inner_width,
         'plate_thickness': plate_thickness,
         'transverse_pitch': transverse_pitch,
-        # ISO 606 seating curve: the pocket the roller sits in is cut
-        # slightly larger than the roller so the chain can articulate.
+        # ISO 606 seating curve: pocket cut larger than the roller so it can articulate.
         'seating_radius': 0.5025 * roller_diameter + 0.05,
-        # Tooth is kept just inside the chain's inner width so the link
-        # plates clear the sprocket body.
+        # Kept just inside the inner width so the link plates clear the body.
         'tooth_width': 0.93 * inner_width,
     }
 
@@ -386,30 +356,20 @@ def sprocket_pitch_diameter(pitch, teeth):
 # Synchronous (timing) belt profiles
 #   profile -> dict of tooth geometry
 #
-# 'pld' is the PITCH LINE DIFFERENTIAL, and it is the detail that separates
-# a real pulley from a fake one. A timing belt's pitch line sits above the
-# root of its teeth, i.e. OUTSIDE the pulley, so the pulley's outside
-# diameter is SMALLER than its pitch diameter:
+# 'pld' is the PITCH LINE DIFFERENTIAL: a timing belt's pitch line sits
+# outside the pulley, so outside_diameter = pitch_diameter - 2*pld is SMALLER
+# than the pitch diameter (pitch_diameter = pitch*teeth/pi). Ignore it and the
+# drive is geometrically wrong even though it looks right.
 #
-#       pitch_diameter = pitch * teeth / pi
-#       outside_diameter = pitch_diameter - 2 * pld
+# HTD/GT are curvilinear (rounded) teeth described by a radius; T profiles are
+# trapezoidal, described by a flank angle. 'groove_width' is measured where the
+# groove breaks out at the outside diameter (the belt tooth's base width).
 #
-# Ignore it and the drive is geometrically wrong even though it looks right.
-#
-# HTD and GT are curvilinear (rounded) teeth described by a radius; T
-# profiles are trapezoidal and described by a flank angle.
-# --------------------------------------------------------------------------
-# 'groove_width' is measured across the groove where it breaks out at the
-# pulley's outside diameter, i.e. the width of the belt tooth at its base.
-# The arc radius of a curvilinear groove is NOT stored - it is computed
-# from the depth and the width by pulley_groove() below, because those
-# three are not independent and a radius quoted on its own is very easy
-# to get wrong: an earlier draft of this table had 2.33 mm for HTD5M,
-# which leaves a 0.25 mm land between teeth where it should be about 1.8.
-#
-# The curvilinear widths here are the common ~0.6 x pitch tooth-to-land
-# split. APPROX, as above - correct in proportion and sane in the land it
-# leaves, but check a supplier's pulley drawing before cutting metal.
+# The curvilinear arc radius is NOT stored - pulley_groove() computes it from
+# depth and width, because the three are not independent and a radius quoted
+# alone is easy to get wrong: a draft with 2.33 mm for HTD5M left a 0.25 mm
+# land where it should be ~1.8. Widths are the common ~0.6x pitch split, APPROX
+# as above - check a supplier drawing before cutting metal.
 TIMING_BELTS = {
     'GT2':   {'pitch': 2.0,  'pld': 0.2540, 'groove_depth': 0.76, 'form': 'curvilinear', 'groove_width': 1.20},   # APPROX width
     'HTD3M': {'pitch': 3.0,  'pld': 0.3810, 'groove_depth': 1.17, 'form': 'curvilinear', 'groove_width': 1.83},   # APPROX width
@@ -454,27 +414,20 @@ MIN_SPROCKET_TEETH = 7
 
 def sprocket_geometry(designation, teeth):
     """
-    ISO 606 / ANSI B29.1 sprocket tooth space, solved out to the points
-    and centres the profile is drawn from.
+    ISO 606 / ANSI B29.1 sprocket tooth space, solved to the points and
+    centres the profile is drawn from.
 
-    The tooth space is not one curve but three, and they matter for
-    different reasons:
+    The tooth space is three curves:
+      seating curve - the pocket the roller sits in; radius just over half the
+                      roller so it beds without binding. Subtends 120-90/z deg.
+      working curve - the flank the roller rides up, tangent to the seating
+                      curve, much larger radius; it stops the chain climbing
+                      the teeth under load.
+      topping curve - the tooth tip, at the outside diameter.
 
-      seating curve  - the pocket the roller actually sits in. Radius is
-                       just over half the roller so the roller beds down
-                       without binding. Subtends 120 - 90/z degrees.
-      working curve  - the flank the roller rides up as the chain
-                       articulates off the sprocket. Much larger radius,
-                       tangent to the seating curve, and it is what stops
-                       a chain climbing the teeth under load.
-      topping curve  - the tooth tip, at the outside diameter.
-
-    Note the tooth tip does NOT reach the top of the roller. The outside
-    diameter p(0.6 + cot(pi/z)) deliberately leaves the roller standing
-    proud, because the chain has to be able to roll off.
-
-    Returned as plain numbers with no FreeCAD anywhere, so the tangency
-    can be checked arithmetically rather than by looking at the solid.
+    The tip does NOT reach the top of the roller: outside diameter
+    p(0.6 + cot(pi/z)) leaves the roller proud so the chain can roll off.
+    Plain numbers, no FreeCAD, so tangency can be checked arithmetically.
     """
     chain = roller_chain(designation)
     teeth = int(teeth)
@@ -498,33 +451,26 @@ def sprocket_geometry(designation, teeth):
     seating_half = math.radians(60.0 - 45.0 / teeth)
 
     # Working curve (tooth flank) radius, ANSI B29.1 maximum profile:
-    #
     #   F = d1 (0.8 cos(18 - 56/z) + 1.4 cos(17 - 64/z) - 1.3025) - 0.0015 in
-    #
-    # It is roughly 0.8 x the roller diameter and barely moves with tooth
-    # count - about 7.4 down to 6.8 mm across the whole range for 08B.
-    # Worth stating because it is easy to reach for a formula that grows
-    # with z instead; one that goes as z^2 produces a flank so flat that
-    # the tip lands past the tooth centreline and the profile self
-    # intersects above ~38 teeth, which is well inside normal use.
+    # Roughly 0.8x the roller and barely moves with z. A formula that grows
+    # with z (e.g. z^2) instead flattens the flank until the profile self-
+    # intersects above ~38 teeth, well inside normal use.
     working_radius = roller * (
         0.8 * math.cos(math.radians(18.0 - 56.0 / teeth))
         + 1.4 * math.cos(math.radians(17.0 - 64.0 / teeth))
         - 1.3025
     ) - 0.0381
 
-    # Where the seating curve hands over to the working curve. The roller
-    # centre sits at (pitch_radius, 0); the inward direction from it is
-    # -X, so the handover point is that direction swung by seating_half.
+    # Seating-to-working handover. Roller centre is at (pitch_radius, 0);
+    # inward is -X, so the point is that direction swung by seating_half.
     handover = (
         pitch_radius - seating_radius * math.cos(seating_half),
         seating_radius * math.sin(seating_half),
     )
 
-    # Working curve centre. Tangency means it lies on the line through
-    # the handover point and the roller centre, working_radius away - on
-    # the same side, so both curves stay concave and the flank continues
-    # the pocket outward instead of kinking back into the tooth.
+    # Working curve centre: tangency puts it on the line through the handover
+    # and roller centre, working_radius away on the same side, so both curves
+    # stay concave and the flank continues the pocket outward.
     offset = working_radius - seating_radius
     centre = (
         pitch_radius + offset * math.cos(seating_half),
@@ -550,11 +496,10 @@ def sprocket_geometry(designation, teeth):
 
     handover_angle = math.atan2(handover[1], handover[0])
     if not handover_angle < tip_angle < half_tooth_angle:
-        # Happens on chains whose roller is small for their pitch - among
-        # the tabulated ones only ANSI 35, at 0.53 against 0.60-0.67 for
-        # everything else. The seat is shallow, so the flank runs out of
-        # room and the tooth would overhang its own gap. Every other
-        # chain here is good past 240 teeth.
+        # Happens when the roller is small for its pitch - among tabulated
+        # chains only ANSI 35 (0.53 vs 0.60-0.67). Shallow seat, so the flank
+        # runs out of room and the tooth overhangs its gap. Others good past
+        # 240 teeth.
         ratio = roller / pitch
         raise ValueError(
             f"{designation} at {teeth} teeth is outside the ANSI maximum "
@@ -587,22 +532,16 @@ def pulley_groove(profile, teeth):
     """
     Everything needed to draw one groove of a timing pulley.
 
-    For a curvilinear profile the arc radius is SOLVED here rather than
-    tabulated. The groove is an arc that bottoms out at depth d on the
-    tooth centreline and breaks out of the outside diameter w apart, and
-    those three constrain each other. Writing
+    For a curvilinear profile the arc radius is SOLVED here, not tabulated:
+    the groove bottoms out at depth d on the tooth centreline and breaks out
+    of the outside diameter w apart, and those three constrain each other.
 
-        R    = outside radius,      Rr = R - depth
-        A    = sqrt(R^2 - (w/2)^2)  (how far out the breakout points sit)
-        Rc   = Rr + r               (arc centre, on the tooth centreline)
+        R  = outside radius,      Rr = R - depth
+        A  = sqrt(R^2 - (w/2)^2)  (how far out the breakout points sit)
+        r  = (R^2 + Rr^2 - 2*Rr*A) / (2*(A - Rr))
 
-    and requiring the breakout points to lie on both circles gives
-
-        r = (R^2 + Rr^2 - 2*Rr*A) / (2*(A - Rr))
-
-    Note this makes r depend slightly on the tooth count, through R.
-    That is not an artefact - it is why belt manufacturers publish groove
-    data per tooth count rather than one radius per profile.
+    This makes r depend slightly on tooth count through R - not an artefact,
+    it is why manufacturers publish groove data per tooth count.
     """
     belt = timing_belt(profile)
     sizes = pulley_diameters(profile, teeth)
@@ -621,10 +560,9 @@ def pulley_groove(profile, teeth):
     if half >= outside_radius:
         raise ValueError(f"{profile} groove is wider than the pulley")
 
-    # Grooves must not run into each other: some land has to survive.
-    # Defensive - no shipped profile can reach this, they all leave 29% or
-    # more even at the minimum of 6 teeth. It guards a profile added later
-    # or a groove_width edited upward.
+    # Grooves must not run into each other. Defensive: no shipped profile
+    # reaches this (all leave 29%+ even at 6 teeth); it guards a profile
+    # added later or a groove_width edited upward.
     arc_pitch = math.pi * sizes['outside_diameter'] / teeth
     land = arc_pitch - width
     if land <= 0.1 * arc_pitch:
@@ -674,18 +612,16 @@ def pulley_groove(profile, teeth):
 
 # --------------------------------------------------------------------------
 # ISO 53 / DIN 867 - involute spur gear geometry
-#
-# Pure arithmetic, so it lives here rather than in lib_common: a derive
-# hook can use it, and it can be checked without FreeCAD.
+# Pure arithmetic: lives here (not lib_common) so a derive hook can use it
+# and it can be checked without FreeCAD.
 # --------------------------------------------------------------------------
 
 def involute(alpha):
     """
-    Involute function inv(a) = tan(a) - a, with 'alpha' in radians.
+    Involute function inv(a) = tan(a) - a, 'alpha' in radians.
 
-    This is what positions the tooth flank correctly. The involute curve
-    is generated from the BASE circle, but tooth thickness is specified at
-    the PITCH circle, and inv() is the angular difference between the two.
+    inv() is the angular difference between the base circle (where the flank
+    is generated) and the pitch circle (where tooth thickness is specified).
     """
     return math.tan(alpha) - alpha
 
@@ -697,12 +633,12 @@ def gear_geometry(module, teeth, pressure_angle=20.0, profile_shift=0.0,
 
     module          - tooth size; pitch diameter = module * teeth
     teeth           - tooth count
-    pressure_angle  - degrees, 20 is the modern standard (14.5 is legacy)
-    profile_shift   - x, in modules. Positive shifts the tooth outward and
-                      is how gears with few teeth avoid undercutting.
+    pressure_angle  - degrees, 20 is modern standard (14.5 is legacy)
+    profile_shift   - x, in modules; positive shifts the tooth outward, how
+                      gears with few teeth avoid undercutting.
 
-    'angular_tooth_half_thickness' is measured at the BASE circle, which
-    is where the flank is drawn from, so it already folds in inv().
+    'half_thickness_base' is measured at the BASE circle (where the flank is
+    drawn from), so it already folds in inv().
     """
 
     if teeth < 3:
@@ -750,28 +686,21 @@ def gear_geometry(module, teeth, pressure_angle=20.0, profile_shift=0.0,
 
 # --------------------------------------------------------------------------
 # Derive hooks
-#
-# These turn the handful of parameters the LabVIEW UI collects into the
-# full keyword argument set a geometry function takes. Registered on a
-# catalog entry as 'derive'; see parts_catalog.resolve_args.
-#
-# They run inside labview_api.validate as well as inside the worker, which
-# is why they must stay FreeCAD-free, and why raising ValueError with a
-# readable message here is what puts a useful sentence in the LabVIEW
-# error dialog before FreeCAD is ever launched.
+# Turn the parameters the LabVIEW UI collects into the full kwargs a geometry
+# function takes. Registered as 'derive'; see parts_catalog.resolve_args.
+# They run inside labview_api.validate too, so they must stay FreeCAD-free -
+# a ValueError raised here puts a readable sentence in the LabVIEW dialog
+# before FreeCAD is ever launched.
 # --------------------------------------------------------------------------
 
 def derive_spur_gear(values):
     """
     Expand the spur gear UI parameters.
 
-    The keyway is the interesting part: the user gives a bore diameter and
-    DIN 6885 decides the key, instead of the user typing a width and a
-    depth by hand and nothing checking they match the shaft - which is
-    exactly what create_v_belt_pulley still makes them do.
-
-    A bore at or below the smallest keyed shaft in DIN 6885 gets no
-    keyway rather than an error, so small gears still build.
+    User gives a bore diameter and DIN 6885 decides the key (rather than
+    typing width/depth by hand with nothing checking they match the shaft).
+    A bore at or below the smallest keyed shaft gets no keyway, not an error,
+    so small gears still build.
     """
     bore = values['bore_diameter']
     hub = values['hub_diameter']
@@ -792,12 +721,10 @@ def derive_spur_gear(values):
         keyway_width = 0.0
         keyway_depth = 0.0
 
-    # Everything below is checked HERE rather than in the geometry
-    # function, because this hook also runs inside labview_api.validate.
-    # A check that lives only in the factory never reaches the dialog:
-    # the user gets a FreeCAD traceback after the worker launches instead
-    # of a sentence before it does. The factory repeats them anyway, so
-    # calling it directly is still safe.
+    # Checked HERE, not just in the geometry function, because this hook also
+    # runs inside labview_api.validate - a factory-only check reaches the user
+    # as a FreeCAD traceback, not a sentence. The factory repeats them, so
+    # calling it directly stays safe.
     geometry = gear_geometry(values['module'], int(values['num_teeth']),
                              values['pressure_angle'], values['profile_shift'])
     root_diameter = 2.0 * geometry['root_radius']
@@ -841,10 +768,9 @@ def derive_timing_pulley(values):
     """
     Expand the timing pulley UI parameters.
 
-    The user picks a belt profile and a tooth count; the pitch, the PLD,
-    the groove form and the whole tooth geometry follow from the tables.
-    That is the point of the designation - nobody specifies a timing
-    pulley by its groove radius.
+    User picks a belt profile and tooth count; pitch, PLD, groove form and
+    tooth geometry follow from the tables. Nobody specifies a timing pulley
+    by its groove radius.
     """
     profile = str(values['profile']).strip()
     teeth = int(values['teeth'])
@@ -859,8 +785,7 @@ def derive_timing_pulley(values):
             f"or 0 for no hub"
         )
 
-    # Raises with a readable message on a tooth count the profile cannot
-    # carry, before the worker is ever launched.
+    # Raises readably on a tooth count the profile cannot carry.
     groove = pulley_groove(profile, teeth)
 
     if bore / 2.0 >= groove['root_radius']:
@@ -878,9 +803,8 @@ def derive_timing_pulley(values):
     if style not in ('both', 'one', 'none'):
         raise ValueError("Flanges must be 'both', 'one' or 'none'")
 
-    # Flanges are not a standardised dimension - they just have to stand
-    # far enough proud of the belt to keep it on. Sized off the tooth
-    # depth so they scale with the profile.
+    # Flanges aren't standardised - they just stand proud enough to keep the
+    # belt on. Sized off tooth depth so they scale with the profile.
     flange_diameter = groove['outside_diameter'] + 5.0 * groove['depth']
     flange_thickness = max(1.0, 0.2 * groove['pitch'])
 
@@ -911,9 +835,8 @@ def derive_sprocket(values):
     """
     Expand the sprocket UI parameters.
 
-    The chain designation carries the pitch, the roller and the tooth
-    width; the tooth count does the rest. Nobody specifies a sprocket by
-    its seating curve radius.
+    The chain designation carries pitch, roller and tooth width; the tooth
+    count does the rest. Nobody specifies a sprocket by its seating radius.
     """
     chain = str(values['chain']).strip()
     teeth = int(values['teeth'])
@@ -931,8 +854,7 @@ def derive_sprocket(values):
     if strands not in (1, 2):
         raise ValueError("Strands must be 1 (simplex) or 2 (duplex)")
 
-    # Raises readably on a chain/tooth-count pair the profile cannot
-    # carry, before the worker is ever launched.
+    # Raises readably on a chain/tooth-count pair the profile cannot carry.
     geometry = sprocket_geometry(chain, teeth)
     root_diameter = 2.0 * geometry['root_radius']
 
@@ -969,14 +891,9 @@ def derive_sprocket(values):
 
 # --------------------------------------------------------------------------
 # Drawing data tables
-#
-# A gear or sprocket drawing carries a data table as a matter of course,
-# because the cutting data cannot be dimensioned onto the views - you
-# cannot put an arrow on "module 2" or "20 degree pressure angle". These
-# return [(label, value), ...] for lib_techdraw to draw as a boxed table.
-#
-# FreeCAD-free like everything else here, and driven off the values the
-# derive hook already produced.
+# Cutting data can't be dimensioned onto the views (no arrow for "module 2"),
+# so it goes in a table. These return [(label, value), ...] for lib_techdraw,
+# driven off the values the derive hook produced. FreeCAD-free like the rest.
 # --------------------------------------------------------------------------
 
 def helical_gear_geometry(normal_module, teeth, helix_angle,
@@ -984,17 +901,15 @@ def helical_gear_geometry(normal_module, teeth, helix_angle,
     """
     ISO 53 helical gear, worked in the TRANSVERSE plane.
 
-    A helical gear is cut with a normal module and a normal pressure
-    angle - those are the hob's dimensions - but the shape you see in a
-    section perpendicular to the axis, which is what gets extruded, is an
-    involute of the TRANSVERSE module and transverse pressure angle:
+    Cut with a normal module and normal pressure angle (the hob's), but the
+    section that gets extruded is an involute of the TRANSVERSE module and
+    pressure angle:
 
         mt = mn / cos(beta)          tan(alpha_t) = tan(alpha_n)/cos(beta)
 
-    so the pitch diameter is mn*z/cos(beta), larger than a spur gear of
-    the same normal module and tooth count. Getting this the wrong way
-    round is the classic helical gear error: the gear comes out the size
-    of a spur gear and meshes with nothing.
+    so pitch diameter is mn*z/cos(beta), larger than a spur gear of the same
+    normal module and tooth count. Getting this backwards is the classic
+    helical error: the gear comes out spur-sized and meshes with nothing.
     """
     if not 0.0 <= helix_angle < 45.0:
         raise ValueError(
@@ -1166,32 +1081,9 @@ def pulley_drawing_data(values):
 
 
 # --------------------------------------------------------------------------
-# ISO 286 fits and ISO 1302 surface finish
-#
-# General tolerances (ISO 2768) are for non-functional features. Anything
-# that mates - a bore on a shaft, a keyway on a key - needs its own class,
-# and a machinist cannot work without one. These are the classes the
-# catalog attaches to a part's parameters; see the 'fits' catalog key.
-#
-# Recommended, not mandatory: a designer may well want a different fit for
-# a given application, which is why they live in the catalog per part
-# rather than being hardwired into the geometry.
+# ISO 1302 surface finish. (ISO 286 fit classes are recommended not mandatory,
+# so they live per-part in the catalog's 'fits' key, not here.)
 # --------------------------------------------------------------------------
-
-# What each class is FOR, so the choice can be explained rather than
-# just asserted.
-FIT_MEANING = {
-    'H7': 'locational clearance bore, standard for a keyed hub on a shaft',
-    'H8': 'looser clearance bore, non-critical location',
-    'G7': 'running clearance bore',
-    'K7': 'transition fit bore, light interference',
-    'P9': 'keyway width for a fixed key in a hub',
-    'N9': 'keyway width, tighter fixed key',
-    'Js9': 'keyway width for a free/sliding key',
-    'h6': 'shaft to run in an H7 bore',
-    'k6': 'shaft for a bearing inner race',
-    'j6': 'shaft, light transition',
-}
 
 # Surface roughness, ISO 1302, in micrometres Ra.
 ROUGHNESS = {
@@ -1202,21 +1094,6 @@ ROUGHNESS = {
 }
 
 
-def fit_text(nominal, fit_class, symbol=''):
-    """
-    A dimension with its ISO 286 class: 20 H7, or 6 P9.
-
-    The nominal is formatted the same way as any other dimension so the
-    two read consistently on the sheet.
-    """
-    text = f"{nominal:.1f}"
-    if text.endswith('.0'):
-        text = text[:-2]
-    if not fit_class:
-        return symbol + text
-    return f"{symbol}{text} {fit_class}"
-
-
 def roughness(kind='general'):
     """Ra in micrometres for a class of surface."""
     return ROUGHNESS.get(kind, ROUGHNESS['general'])
@@ -1225,13 +1102,9 @@ def roughness(kind='general'):
 # --------------------------------------------------------------------------
 # DIN 625-1 / ISO 15 - deep groove ball bearings
 #   designation -> (bore d, outside diameter D, width B)
-#
-# These three are the mounting dimensions and are exact. The BALL size
-# and count are not part of the boundary standard - manufacturers choose
-# them - so they are derived below and marked APPROX. They give a
-# correct-looking bearing of the right proportions for a model or an
-# assembly drawing; take the real values from a bearing catalogue before
-# calculating a load rating.
+# The three mounting dimensions are exact. Ball size and count aren't part of
+# the boundary standard (manufacturers choose them), so they're derived below
+# and marked APPROX - fine for a model, not for a load rating.
 # --------------------------------------------------------------------------
 BALL_BEARINGS = {
     '6000': (10.0, 26.0, 8.0),
@@ -1271,11 +1144,9 @@ def ball_bearing(designation):
     """
     DIN 625 deep groove ball bearing.
 
-    d, D and B are the mounting dimensions and come straight from the
-    standard. Ball diameter and count are APPROX - see the note on the
-    table. The ball is taken as 30% of the radial section, and the count
-    from the spacing that leaves, which lands within one ball of a real
-    bearing across the range.
+    d, D, B come straight from the standard. Ball diameter and count are
+    APPROX (see the table note): ball = 30% of the radial section, count from
+    the spacing that leaves - within one ball of a real bearing across the range.
     """
     try:
         bore, outside, width = BALL_BEARINGS[designation]
@@ -1315,15 +1186,10 @@ def derive_v_belt_pulley(values):
     """
     Expand the V-belt pulley from its profile and datum diameter.
 
-    This part used to make the user type the groove angle, depth and
-    width by hand, with nothing checking they were a real belt section -
-    the only part left in the catalog doing that, and the reason its
-    drawing could state "34 degrees x 8 deep" and still not be enough to
-    cut the groove from.
-
-    The keyway comes from DIN 6885 by way of the bore now, like every
-    other keyed part here. lib_common.keyway_tool's docstring has been
-    complaining about this one specifically.
+    This part used to make the user type groove angle, depth and width by
+    hand with nothing checking they were a real belt section - so its drawing
+    could state "34 degrees x 8 deep" and still not be enough to cut from.
+    The keyway now comes from DIN 6885 via the bore like every other keyed part.
     """
     profile = str(values['profile']).strip().upper()
     datum = values['datum_diameter']
@@ -1341,9 +1207,8 @@ def derive_v_belt_pulley(values):
     groove = v_belt_groove(profile, datum)
     width = v_belt_pulley_width(profile, grooves)
 
-    # The groove root has to leave a wall between it and the bore, or the
-    # pulley is cut in half. Checked here so the LabVIEW dialog can say
-    # so before the worker is launched.
+    # The groove root must leave a wall over the bore or the pulley is cut in
+    # half. Checked here so the LabVIEW dialog can say so before the worker runs.
     wall = (groove['root_diameter'] - max(bore, hub)) / 2.0
     if wall <= 1.0:
         raise ValueError(
@@ -1385,9 +1250,8 @@ def v_belt_drawing_data(values):
     """
     A V-belt pulley's data table.
 
-    The datum diameter leads, because that is what the pulley is
-    specified and ordered by and what sets the drive ratio. The outside
-    diameter is a consequence and is marked as such.
+    Datum diameter leads - it is what the pulley is ordered by and what sets
+    the ratio; the outside diameter is a consequence, marked as such.
     """
     return [
         ('Belt section', str(values['profile'])),
@@ -1408,17 +1272,13 @@ def shaft_drawing_data(values):
     """
     A stepped shaft's feature table.
 
-    The keyway, the retaining groove and the centre holes were each a
-    leader into the middle of the shaft, where on a shaft with a keyed
-    step next to a grooved one they piled up on the diameters. Their SIZE
-    goes here; their POSITION stays on the view, which is where a
-    location dimension belongs.
+    Keyway, retaining groove and centre holes were each a leader into the
+    middle of the shaft where they piled up on the diameters. Their SIZE goes
+    here; their POSITION stays on the view where a location dimension belongs.
 
-    The keyway depth is quoted as (d - t1), the distance from the slot
-    floor to the far side of the shaft, because that is what a
-    micrometer can reach over the finished part - t1 measured from the
-    surface cannot, the same reason the hub keyway is quoted over the
-    bore.
+    Keyway depth is quoted as (d - t1), slot floor to the far side of the
+    shaft, because that is what a micrometer can reach over the finished part -
+    t1 from the surface cannot, same as the hub keyway quoted over the bore.
     """
     rows = []
 
@@ -1449,22 +1309,15 @@ def shoulder_screw_drawing_data(values):
     """
     A shoulder screw's feature table.
 
-    Five parameters shape this part and never reached the sheet: both
-    undercuts, the undercut radius, the end chamfer and the socket depth.
-    All are modelled, so a shop working from the drawing alone had to
-    invent them - and an undercut is not a detail, it is what lets the
-    shoulder run right up to the head without a fillet fouling the
-    bearing face.
+    Five modelled parameters never reached the sheet - both undercuts, the
+    undercut radius, the end chamfer and the socket depth - so a shop had to
+    invent them. An undercut isn't a detail: it lets the shoulder run up to
+    the head without a fillet fouling the bearing face.
 
-    They go in a table rather than on the views because the part is
-    36 mm long and drawn at 2:1 in a single column: five more leaders
-    into that space is how a drawing becomes unreadable while gaining
-    information. Size in the table, position on the view - the same split
-    the stepped shaft uses.
-
-    The dimensions come from the PARAMETERS, not from ISO 7379's table.
-    A reference to the standard would be a lie the moment somebody
-    changes a default, and these are all editable.
+    They go in a table because the part is 36 mm long at 2:1 in one column;
+    five more leaders there make it unreadable. Size in the table, position on
+    the view. The dimensions come from the PARAMETERS, not ISO 7379's table -
+    a standard reference would be a lie the moment a default is changed.
     """
     rows = [('Standard', 'ISO 7379')]
 
@@ -1512,11 +1365,8 @@ def bearing_drawing_data(values):
 
 # --------------------------------------------------------------------------
 # Material densities, g/cm3
-#
-# ISO 7200 lists mass as a title block field, and it is genuinely useful:
-# it is the first thing anybody checks a drawing against when the part
-# arrives. The volume comes from the solid, so the only thing missing is
-# a density.
+# ISO 7200 lists mass as a title block field - the first thing checked when
+# a part arrives. Volume comes from the solid, so only density is missing.
 # --------------------------------------------------------------------------
 MATERIAL_DENSITY = {
     'Steel': 7.85,
@@ -1541,9 +1391,8 @@ def mass_of(volume_mm3, material='Steel'):
     """
     Mass in kilograms for a solid of this volume in the given material.
 
-    Returns None for an unknown material rather than guessing a density -
-    a wrong mass on a drawing is worse than a blank field, because
-    somebody will weigh the part against it.
+    Returns None for an unknown material rather than guessing - a wrong mass
+    is worse than a blank field, because somebody will weigh the part against it.
     """
     density = MATERIAL_DENSITY.get(material)
     if density is None or volume_mm3 <= 0:
@@ -1564,14 +1413,11 @@ def format_mass(volume_mm3, material='Steel'):
     return f"{kilograms:.2f} kg"
 
 
-# DIN 6885-1 tolerance on the keyway depth, as (shaft diameter up to,
-# tolerance). It is a plus-only band: the slot may be cut deeper than
-# nominal but never shallower, or the key bottoms out on the slot floor
-# and the joint carries on its corners instead of its flanks.
-#
-# Applied to the OVER-BORE dimension (d + t2) rather than to t2, because
-# that is the dimension the drawing states and the one a slip gauge can
-# reach through the bore.
+# DIN 6885-1 keyway depth tolerance, (shaft diameter up to, tolerance).
+# Plus-only: the slot may be cut deeper than nominal but never shallower, or
+# the key bottoms on the slot floor and the joint carries on its corners.
+# Applied to the OVER-BORE dimension (d + t2), what the drawing states and
+# what a slip gauge can reach through the bore.
 KEYWAY_DEPTH_TOLERANCE = ((38.0, 0.1), (130.0, 0.2), (500.0, 0.3))
 
 
@@ -1589,14 +1435,10 @@ def keyway_rows(values):
     """
     The two dimensions a keyway is actually made from, as table rows.
 
-    A hub keyway is specified by its WIDTH and by the distance from the
-    far side of the bore to the crest of the slot - bore + t2 - because
-    that is the measurement a machinist can take with a slip gauge
-    through the bore. Quoting the depth from the bore wall instead
-    (1.0 mm here) cannot be measured on a finished part.
-
-    Returns [] when the part has no keyway, so a small bore just gets
-    nothing rather than a row of zeros.
+    A hub keyway is specified by WIDTH and by bore + t2 (far side of the bore
+    to the slot crest), what a slip gauge can measure through the bore; the
+    depth from the bore wall cannot be measured on a finished part.
+    Returns [] when there is no keyway, so a small bore gets nothing.
     """
     width = values.get('keyway_width') or values.get('key_w')
     depth = values.get('keyway_depth') or values.get('key_h')
@@ -1606,11 +1448,9 @@ def keyway_rows(values):
 
     fit = 'P9' if width <= 6.0 else 'Js9'
 
-    # The over-bore dimension carries its own tolerance. Left bare it
-    # falls back on ISO 2768, which for a 22.8 mm dimension is +/-0.2 -
-    # symmetric, so it permits a slot 0.2 SHALLOW, and a key that
-    # bottoms out on the slot floor carries the joint on its corners.
-    # DIN 6885 tolerances it plus-only for exactly that reason.
+    # The over-bore dimension carries its own tolerance. Bare, it falls back
+    # on ISO 2768 (+/-0.2 symmetric here), which permits a 0.2 SHALLOW slot
+    # so the key bottoms out and carries on its corners; DIN 6885 is plus-only.
     tolerance = keyway_depth_tolerance(bore)
     return [
         ('Keyway width', f"{width:g} {fit}"),
@@ -1621,14 +1461,9 @@ def keyway_rows(values):
 
 # --------------------------------------------------------------------------
 # How far out a section may be hatched
-#
-# Teeth are never sectioned. Even where the cutting plane goes straight
-# through them, convention draws them unhatched, and the same goes for
-# keys, bolts, ribs and webs. Hatching that runs out through the teeth is
-# one of the first things that marks a drawing as machine-made.
-#
-# These return the radius the hatch stops at: the root circle, which is
-# exactly where the teeth begin.
+# Teeth are never sectioned - convention draws them unhatched (also keys,
+# bolts, ribs, webs), and hatching through teeth marks a drawing as machine-
+# made. These return the radius the hatch stops at: the root circle.
 # --------------------------------------------------------------------------
 
 def gear_hatch_radius(values):
@@ -1653,15 +1488,12 @@ def derive_stepped_shaft(values):
     """
     Expand the stepped shaft UI parameters.
 
-    The LabVIEW Measurements array is flat, so a variable number of steps
-    is collected as a fixed set of diameter/length pairs and a diameter
-    of 0 means "this step is not used". Trailing unused steps are simply
-    dropped; a gap in the middle is rejected, because a shaft with a
-    hole in the middle of it is a typo, not a design.
+    The LabVIEW Measurements array is flat, so steps come as fixed
+    diameter/length pairs where diameter 0 means "unused". Trailing unused
+    steps are dropped; a gap in the middle is rejected as a typo.
 
-    The keyway and the retaining groove are the payoff: the user picks
-    WHICH step carries them, and DIN 6885 and DIN 471 supply every
-    dimension from that step's diameter.
+    Keyway and retaining groove: the user picks WHICH step carries them, and
+    DIN 6885 and DIN 471 supply the dimensions from that step's diameter.
     """
     steps = []
     for index in range(1, MAX_SHAFT_STEPS + 1):
@@ -1692,10 +1524,9 @@ def derive_stepped_shaft(values):
         diameter, length = steps[keyway_step - 1]
         key = parallel_key(diameter)
 
-        # Checked here, not only in the geometry function, so the LabVIEW
-        # dialog can say this before the worker is launched. The slot
-        # drill has to stay clear of the shoulder relief at both ends of
-        # the step.
+        # Checked here too so the LabVIEW dialog can say this before the
+        # worker runs. The slot drill must clear the shoulder relief at both
+        # ends of the step.
         usable = length - 2.0 * values['transition_size']
         if values['keyway_length'] > usable:
             raise ValueError(

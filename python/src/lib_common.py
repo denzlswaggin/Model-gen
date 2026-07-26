@@ -1,24 +1,16 @@
 """
-Shared geometry helpers.
+Shared geometry helpers, deduplicated from lib_fasteners/lib_flanges/lib_gears.
 
-Everything here was written two or three times across lib_fasteners,
-lib_flanges and lib_gears before it landed in one place. The hex prism
-existed three times, the bolt circle twice, the obround slot and the
-keyway once each but needed by five parts apiece from here on.
+Imports FreeCAD, unlike standards.py. Dependency runs one way only -
+lib_common may read standards, never the reverse - because standards has to
+stay importable inside LabVIEW's own Python session (no FreeCAD there).
 
-This module DOES import FreeCAD, unlike standards.py. The dependency runs
-one way only - lib_common may read standards, never the reverse - because
-standards has to stay importable inside LabVIEW's own Python session.
+Convention: *_tool functions return a shape meant to be CUT, already
+oversized by EPS where it breaks a surface. Everything else returns a solid.
 
-Convention: functions named *_tool return a shape meant to be CUT from
-something, already oversized by EPS where it has to break a surface.
-Everything else returns a solid meant to be kept or fused.
-
-CAREFUL - FreeCAD.Vector.normalize() and .multiply() both mutate the
-vector IN PLACE and return self. Writing `axis.normalize()` on a shared
-constant silently corrupts it for every later caller, and `u.multiply(a)
-+ v.multiply(b)` inside a loop gives the wrong answer from the second
-iteration on. Use _unit() and the * operator, which return new vectors.
+CAREFUL - FreeCAD.Vector.normalize()/.multiply() mutate IN PLACE and return
+self, silently corrupting shared constants and loop accumulators. Use
+_unit() and the * operator, which return new vectors.
 """
 
 import math
@@ -51,14 +43,12 @@ def _unit(vector, fallback=None):
 
 def _perpendicular(axis):
     """
-    Two unit vectors spanning the plane normal to 'axis', right-handed so
-    that u x v points along the axis.
+    Two unit vectors spanning the plane normal to 'axis', right-handed (u x v
+    along the axis).
 
-    'u' is a reference direction projected into the plane rather than a
-    raw cross product, which is what makes the result predictable: for
-    the Z axis this gives exactly (X, Y). Crossing twice instead would
-    give (Y, -X), which is still a valid basis but silently rotates every
-    keyway and bolt circle a quarter turn from where the caller expects.
+    'u' is a projected reference direction, not a raw cross product: for Z
+    this gives exactly (X, Y). Crossing twice would give (Y, -X) - a valid
+    basis, but it silently rotates every keyway and bolt circle a quarter turn.
     """
     reference = Y_AXIS if abs(axis.dot(X_AXIS)) > 0.9 else X_AXIS
     u = _unit(reference - axis * axis.dot(reference))
@@ -73,11 +63,9 @@ def hex_prism(across_flats, height, origin=None):
     """
     Hexagonal prism extruded along +Z, centred on the origin in X and Y.
 
-    'across_flats' is the spanner size (the s dimension in ISO 4014), so
-    the polygon is drawn on the CIRCUMSCRIBED radius, which is the larger
-    across-corners one. Getting these two the wrong way round makes a
-    bolt head no spanner will fit - the most common mistake in this
-    shape, hence the explicit parameter name.
+    'across_flats' is the spanner size (ISO 4014 s), so the polygon is drawn
+    on the larger CIRCUMSCRIBED (across-corners) radius. Swapping the two
+    makes a bolt head no spanner fits - hence the explicit parameter name.
     """
     if across_flats <= 0 or height <= 0:
         raise ValueError("Hex prism needs a positive size and height")
@@ -100,11 +88,7 @@ def bolt_circle_tool(pitch_circle_diameter, hole_diameter, count, depth,
     """
     Cutting tool for an evenly spaced ring of holes, as ONE compound.
 
-    Returned as a compound so the caller does a single cut() instead of
-    one per hole - create_circular_flange currently loops cut() num_bolts
-    times (lib_flanges.py:42), the same avoidable cost the roadmap calls
-    out for gear teeth.
-
+    Compound so the caller does a single cut() instead of one per hole.
     'depth' is the material thickness; EPS overhang at both ends is added
     here, so do not pre-extend it.
     """
@@ -134,20 +118,12 @@ def obround_slot_tool(length, width, depth, centre=None, axis=None, along=None,
     """
     Cutting tool for a slot with semicircular ends (an obround).
 
-    'length' is measured overall, end to end. When it equals 'width' the
-    end cylinders coincide and the connecting bridge is skipped, giving a
-    plain round hole - which is what lets a part expose one "slot length"
-    parameter that degrades gracefully to a drilled hole.
+    'length' is overall, end to end. When it equals 'width' the bridge is
+    skipped and it degrades to a plain round hole.
 
-    Extracted from create_pillow_block, where the feet need exactly this
-    so the block can be shifted during belt alignment.
-
-    through=True adds the usual EPS overhang at BOTH ends, so the slot
-    breaks cleanly out of the far face. Set it False for a BLIND slot -
-    a keyway milled into a shaft, say - where the far end of the tool is
-    the finished floor of the pocket. Getting this wrong does not fail,
-    it just quietly cuts EPS deeper than asked: a 4 mm DIN 6885 keyway
-    comes out 5 mm deep and nothing complains.
+    through=True adds EPS overhang at BOTH ends. Set it False for a BLIND
+    slot (e.g. a keyway floor) - otherwise it quietly cuts EPS deeper than
+    asked (a 4 mm DIN 6885 keyway comes out 5 mm deep) with no error.
     """
     if length < width:
         raise ValueError(
@@ -173,9 +149,8 @@ def obround_slot_tool(length, width, depth, centre=None, axis=None, along=None,
         far = base + run * (travel / 2.0)
         tool = tool.fuse(Part.makeCylinder(radius, height, far, direction))
 
-        # Part.makeBox takes no direction argument, so the bridge between
-        # the two end circles is an explicit face extruded along the axis.
-        # That keeps this correct for any axis, not just Z.
+        # Bridge is an explicit extruded face (makeBox takes no direction),
+        # so it stays correct for any axis, not just Z.
         side = _unit(direction.cross(run))
         corner = near - side * radius
         p1 = corner
@@ -191,16 +166,12 @@ def obround_slot_tool(length, width, depth, centre=None, axis=None, along=None,
 def keyway_tool(bore_diameter, length, width=None, hub_depth=None,
                 origin=None, axis=None):
     """
-    DIN 6885 keyway cutting tool for a BORE - a gear, pulley or sprocket
-    hub, not a shaft.
+    DIN 6885 keyway cutting tool for a BORE (gear/pulley/sprocket hub), not
+    a shaft.
 
-    Leave 'width' and 'hub_depth' as None to take them from the standard
-    for this bore size, which is the whole point: create_v_belt_pulley
-    makes the user type both by hand (parts_catalog.py:230-231) and
-    nothing checks they match the key the shaft was cut for.
-
-    'hub_depth' is measured outward from the bore SURFACE, matching the
-    t2 column of DIN 6885 and the existing 'key_h' parameter.
+    Leave 'width'/'hub_depth' as None to take them from the standard for this
+    bore size. 'hub_depth' is measured outward from the bore SURFACE (DIN 6885
+    t2 column, matching the 'key_h' parameter).
     """
     if bore_diameter <= 0 or length <= 0:
         raise ValueError("Keyway needs a positive bore diameter and length")
@@ -214,8 +185,8 @@ def keyway_tool(bore_diameter, length, width=None, hub_depth=None,
     start = _v(origin, FreeCAD.Vector(0, 0, 0)) - direction * EPS
     across, outward = _perpendicular(direction)
 
-    # The box runs from the bore AXIS out past the keyway crest, so it
-    # fuses cleanly with the bore cylinder instead of merely touching it.
+    # Box runs from the bore AXIS out past the crest, so it fuses cleanly
+    # with the bore cylinder instead of merely touching it.
     outer = bore_diameter / 2.0 + hub_depth
 
     corner = start - across * (width / 2.0)
@@ -229,21 +200,16 @@ def keyway_tool(bore_diameter, length, width=None, hub_depth=None,
 
 def chamfer_tool(diameter, depth, angle=45.0, internal=False):
     """
-    Cutting tool that chamfers a circular edge lying at z = 0, on a part
-    whose material is at z > 0. Revolved about Z.
+    Cutting tool that chamfers a circular edge at z = 0, material at z > 0.
+    Revolved about Z.
 
-    Built as a revolved profile rather than with Part's chamfer()
-    operation, because that works on edge REFERENCES: any upstream change
-    renumbers the edges and the chamfer silently lands on a different one
-    or throws. A boolean solid is positional, so it stays where it was
-    put. This is the same reasoning behind the revolve-a-profile rule in
-    python/CLAUDE.md.
+    A revolved profile, not Part's chamfer(): that works on edge REFERENCES,
+    so any upstream change renumbers edges and the chamfer lands wrong or
+    throws. A boolean solid is positional (per the CLAUDE.md revolve rule).
 
     depth    - axial extent of the chamfer
-    angle    - between the chamfer face and the part axis; 45 gives equal
-               axial and radial extents
-    internal - False chamfers an outside diameter (a shaft end, a bolt
-               head), True opens out the mouth of a bore
+    angle    - between chamfer face and part axis; 45 gives equal extents
+    internal - False chamfers an outside diameter, True opens a bore mouth
     """
     if diameter <= 0 or depth <= 0:
         raise ValueError("Chamfer needs a positive diameter and depth")
@@ -295,16 +261,13 @@ def involute_flank_points(base_radius, start_radius, end_radius, samples=16):
     """
     Points along one involute flank, from start_radius out to end_radius.
 
-    The involute of a circle is
-        x(t) = rb (cos t + t sin t)
-        y(t) = rb (sin t - t cos t)
-    for roll angle t. The curve exists only at or outside the base
-    circle, so when the root falls inside it - which it does at most
-    tooth counts - the flank begins at the base circle and the gap below
-    is closed by the root fillet, not by the involute.
+    Involute of a circle: x(t) = rb(cos t + t sin t), y(t) = rb(sin t - t cos t)
+    for roll angle t. The curve exists only at or outside the base circle, so
+    when the root falls inside (as at most tooth counts) the flank starts at
+    the base circle and the gap below is closed by the root fillet.
 
-    Sampled uniformly in RADIUS rather than in t, so spacing stays even
-    along the flank instead of bunching near the base circle.
+    Sampled uniformly in RADIUS, not t, so spacing stays even along the flank
+    instead of bunching near the base circle.
     """
     if base_radius <= 0:
         raise ValueError("Base radius must be positive")
@@ -334,39 +297,26 @@ def involute_flank_edge(base_radius, start_radius, end_radius, samples=16):
     return curve.toShape()
 
 
-def rotated(shape, angle_rad, axis=None, centre=None):
-    """A rotated COPY of 'shape'. FreeCAD's rotate() takes degrees."""
-    copy = shape.copy()
-    copy.rotate(_v(centre, FreeCAD.Vector(0, 0, 0)),
-                _v(axis, Z_AXIS), math.degrees(angle_rad))
-    return copy
-
-
 # --------------------------------------------------------------------------
 # Finishing
 # --------------------------------------------------------------------------
 
 def finish(shape, tolerance=1e-6):
     """
-    The closing ritual every part in this project ends with, in one place:
-    sew the faces, drop the seams booleans leave behind, fix small gaps,
-    and promote the result back to a SOLID.
+    The closing ritual every part ends with: sew faces, drop boolean seams,
+    fix small gaps, and promote the result back to a SOLID.
 
-    That last step is the one the older parts are missing. sewShape()
-    returns a Shell - a closed bag of faces with nothing declaring the
-    inside to be material. OCC will still report a Volume for it, so it
-    looks fine, but it is not: cutting or intersecting a shell yields an
-    empty compound, STEP consumers doing CAM or FEA reject it, and the
-    failure surfaces far away from the part that caused it.
+    That last step is what older parts miss. sewShape() returns a Shell (a
+    closed bag of faces with nothing declaring the inside material). OCC still
+    reports a Volume, so it looks fine, but cutting/intersecting it yields an
+    empty compound and STEP/CAM/FEA consumers reject it - far from the cause.
 
-    Promotion is conditional. A shell that did not close is left alone
-    rather than forced into an invalid solid, because a caller can see
-    and report an open shell, whereas a broken solid propagates.
+    Promotion is conditional: a shell that did not close is left alone rather
+    than forced into an invalid solid, since a caller can see an open shell
+    whereas a broken solid propagates.
     """
-    # A COMPOUND is finished body by body. Sewing one whole would try to
-    # stitch separate parts into a single skin - on a bearing that means
-    # welding the rings to the balls, which is a picture of a seized
-    # bearing rather than a working one.
+    # A COMPOUND is finished body by body. Sewing it whole would stitch
+    # separate parts into one skin - on a bearing, welding rings to balls.
     if shape.ShapeType == 'Compound' and len(shape.Solids) > 1:
         return Part.makeCompound([finish(solid.copy(), tolerance)
                                   for solid in shape.Solids])

@@ -6,70 +6,61 @@ import lib_common
 import standards
 from core_tools import EPS
 
-# Both dimension tables used to be duplicated here. They live in
-# standards.py now - it is the FreeCAD-free module, which is the only
-# place LabVIEW's interpreter and the drawing schemes can read them
-# from. Verified identical for every size they had in common before the
-# move.
+# Both tables live in standards.py (the FreeCAD-free module LabVIEW and the
+# drawing schemes read from), not duplicated here. Verified identical.
 METRIC_THREADS = standards.METRIC_THREADS
 SOCKET_HEAD_SCREWS = standards.SOCKET_HEAD_SCREWS
 
-# Disc thickness of the flanged shaft's base. Not a standard dimension -
-# the part predates the catalog and never exposed it as a parameter.
+# Flanged shaft's base thickness. Not standard - the part predates the
+# catalog and never exposed it as a parameter.
 FLANGE_THICKNESS = 2.0
 
 def create_precision_shoulder_screw(d, b, ds, l, dk, k, s, t, r1, g1, g2, chamf):
     """
     ISO 7379 precision shoulder screw.
 
-    Built by revolving a 2D half-section, which is what gets the relief
-    undercuts and the transition radii exactly right - they are turned
-    features on the real screw, so a revolved profile is the honest way
-    to model them.
+    Revolved from a 2D half-section: the relief undercuts and transition
+    radii are turned features, so a revolved profile models them honestly.
     """
-    # 1. The 2D profile (one half of the screw's section).
-    # z=0 sits exactly on the underside of the head, where the shank starts.
+    # 2D profile (one half-section). z=0 sits on the underside of the head.
 
-    # Depth of the thread undercut. Approximated for visualisation:
-    # 0.6 mm below the thread crest.
+    # Thread undercut depth, approximated for visualisation: 0.6 mm below crest.
     thread_undercut_r = (d / 2.0) - 0.6
 
     profile = [
-        FreeCAD.Vector(0, 0, k),                           # Centre of the head's top face
-        FreeCAD.Vector(dk/2.0, 0, k),                      # Outer edge of the head, top
-        FreeCAD.Vector(dk/2.0, 0, 0),                      # Outer edge of the head, bottom
+        FreeCAD.Vector(0, 0, k),
+        FreeCAD.Vector(dk/2.0, 0, k),
+        FreeCAD.Vector(dk/2.0, 0, 0),
 
         # Undercut and radius beneath the head (g1, r1)
-        FreeCAD.Vector((ds/2.0) - g1, 0, 0),               # Undercut starts under the head
-        FreeCAD.Vector((ds/2.0) - g1, 0, -r1),             # Undercut depth
-        FreeCAD.Vector(ds/2.0, 0, -2.0 * r1),              # Back out to the shank (simplified radius)
+        FreeCAD.Vector((ds/2.0) - g1, 0, 0),
+        FreeCAD.Vector((ds/2.0) - g1, 0, -r1),
+        FreeCAD.Vector(ds/2.0, 0, -2.0 * r1),              # simplified radius back to the shank
 
         # The ground shoulder
-        FreeCAD.Vector(ds/2.0, 0, -l + g2),                # Shank ends at the undercut before the thread
+        FreeCAD.Vector(ds/2.0, 0, -l + g2),
 
         # Thread undercut (g2)
-        FreeCAD.Vector(thread_undercut_r, 0, -l + g2),     # Down into the thread undercut
-        FreeCAD.Vector(thread_undercut_r, 0, -l),          # Bottom of the thread undercut
+        FreeCAD.Vector(thread_undercut_r, 0, -l + g2),
+        FreeCAD.Vector(thread_undercut_r, 0, -l),
 
         # Threaded portion
-        FreeCAD.Vector(d/2.0, 0, -l),                      # Thread major diameter starts
-        FreeCAD.Vector(d/2.0, 0, -l - b + chamf),          # Thread ends just before the chamfer
+        FreeCAD.Vector(d/2.0, 0, -l),
+        FreeCAD.Vector(d/2.0, 0, -l - b + chamf),
 
         # End chamfer (30 degrees per the standard -> tan(30) = ~0.577)
         FreeCAD.Vector((d/2.0) - (chamf * 0.577), 0, -l - b),
 
         # Back to the axis, closing the polygon
-        FreeCAD.Vector(0, 0, -l - b),                      # Very bottom, on the z axis
-        FreeCAD.Vector(0, 0, k)                            # Back to the start
+        FreeCAD.Vector(0, 0, -l - b),
+        FreeCAD.Vector(0, 0, k)
     ]
 
-    # Revolve the profile into a solid.
     polygon = Part.makePolygon(profile)
     face = Part.Face(polygon)
     screw_body = face.revolve(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1), 360)
 
-    # 2. Cut the hex socket into the head - same approach as the socket
-    # head cap screw, applied to the revolved body.
+    # Cut the hex socket into the head, same approach as the cap screw.
     circumscribed_radius = (s / 2.0) / math.cos(math.pi / 6)
     hex_points = []
     for i in range(7):
@@ -93,9 +84,8 @@ def create_hex_bolt(thread_size, bolt_length):
     thread_dia, pitch, width_across_flats, head_height = METRIC_THREADS[thread_size]
     shaft_radius = thread_dia / 2.0
 
-    # Shank: the same trick as the flanged shaft - it reaches slightly
-    # INTO the head rather than merely meeting it on one plane, so the
-    # fuse has a clear, non-coplanar intersection to work with.
+    # Shank reaches INTO the head (not just meeting it on one plane) so the
+    # fuse has a non-coplanar intersection. Same trick as the flanged shaft.
     shaft = Part.makeCylinder(shaft_radius, bolt_length + EPS)
 
     circumscribed_radius = (width_across_flats / 2.0) / math.cos(math.pi / 6)
@@ -118,13 +108,11 @@ def create_hex_bolt(thread_size, bolt_length):
 
 def create_socket_head_screw(thread_size, screw_length):
     """
-    DIN 912 socket head cap screw: cylindrical head with a hex socket
-    (Allen key recess) machined into the top - a BLIND hole, unlike every
-    other hole in this project so far. It must stop inside the material,
-    not cut through, so the EPS trick is used differently here: only the
-    top opening gets an EPS margin (for a clean cut at the surface); the
-    bottom of the socket floats inside the head with no epsilon needed,
-    since it isn't shared with any other face.
+    DIN 912 socket head cap screw: cylindrical head with a hex socket.
+
+    The socket is a BLIND hole - it must stop inside the material. So EPS
+    is applied only to the top opening (clean cut at the surface); the
+    socket bottom floats inside the head, sharing no face, so needs none.
     """
     if thread_size not in SOCKET_HEAD_SCREWS:
         raise ValueError(f"Unknown thread size: {thread_size}")
@@ -133,8 +121,7 @@ def create_socket_head_screw(thread_size, screw_length):
     shaft_radius = thread_dia / 2.0
     head_radius = head_dia / 2.0
 
-    # Socket depth: standard practice leaves a solid base under the
-    # socket rather than machining all the way through the head.
+    # Standard practice leaves a solid base under the socket, not machined through.
     socket_depth = head_height * 0.75
 
     if socket_depth >= head_height:
@@ -147,16 +134,13 @@ def create_socket_head_screw(thread_size, screw_length):
     shaft = Part.makeCylinder(shaft_radius, screw_length + EPS)
     shaft.translate(FreeCAD.Vector(0, 0, -screw_length))
 
-    # Not sewn here. Sewing mid-build turns the solid into a Shell, and
-    # cutting a shell yields a shell, so the finished screw could never
-    # be promoted back to a Solid. All sewing happens once, at the end,
-    # in lib_common.finish.
+    # Don't sew mid-build: sewing turns the solid into a Shell, and cutting a
+    # shell yields a shell. Sew once at the end, in lib_common.finish.
     body = head.fuse(shaft)
 
-    # Hex socket: a hexagonal prism cut down from the top of the head.
-    # Extends EPS above the top face (clean open cut at the surface),
-    # but its bottom face stops exactly at socket_depth - never reaching
-    # z=0, so it never touches the shaft or exits the far side.
+    # Hex socket: prism cut from the top. EPS above the top face (clean open
+    # cut), but its bottom stops at socket_depth - never reaching z=0, so it
+    # never touches the shaft or exits the far side.
     circumscribed_radius = (socket_af / 2.0) / math.cos(math.pi / 6)
     hex_points = []
     for i in range(7):
@@ -176,17 +160,15 @@ def create_socket_head_screw(thread_size, screw_length):
 
 def create_flanged_shaft(flange_radius, shaft_radius, shaft_height):
     """
-    A plain shaft standing on a 2 mm disc flange. Radii, not diameters -
-    the catalog labels say so.
+    A plain shaft on a 2 mm disc flange. Radii, not diameters.
 
-    Superseded for real work by lib_shafts.create_stepped_shaft, which
-    does shoulders, fillets, keyways and circlip grooves. Kept because it
-    is the simplest part in the catalog and a useful smoke test.
+    Superseded by lib_shafts.create_stepped_shaft; kept as the simplest
+    part in the catalog and a useful smoke test.
     """
     flange = Part.makeCylinder(flange_radius, FLANGE_THICKNESS)
 
-    # Overlaps down into the flange by EPS so the fuse has volume to work
-    # with instead of two exactly coincident faces.
+    # Overlaps into the flange by EPS so the fuse has volume to work with
+    # instead of two exactly coincident faces.
     shaft = Part.makeCylinder(shaft_radius, shaft_height + EPS)
     shaft.translate(FreeCAD.Vector(0, 0, FLANGE_THICKNESS - EPS))
 
@@ -197,13 +179,9 @@ def create_washer(inner_diameter, outer_diameter, thickness):
     """
     Spacer / washer, to DIN 125 proportions.
 
-    Both diameters are halved because makeCylinder takes a radius. They
-    were not, so every washer came out at exactly twice its stated size -
-    the M8 defaults of 8.4 / 16.0, which are the DIN 125 dimensions,
-    built a 16.8 / 32.0 ring. Nothing caught it: the shape was valid, and
-    the catalog labels said "diameter" while the geometry read them as
-    radii. It only showed up once the drawings started dimensioning what
-    was actually there rather than what the parameters claimed.
+    Both diameters are halved because makeCylinder takes a radius. Once they
+    weren't, and every washer came out twice its stated size - a valid shape,
+    so nothing caught it until the drawings dimensioned the geometry.
     """
     disc = Part.makeCylinder(outer_diameter / 2.0, thickness)
 
@@ -220,9 +198,8 @@ def create_l_bracket(length, width, height, thickness):
     """
     block = Part.makeBox(length, width, height)
 
-    # Cut the inner corner out. Overruns in width (both ends) and in the
-    # +x/+z directions so only the two legs survive, with no skin left
-    # behind at the open faces.
+    # Cut the inner corner out. Overruns in width (both ends) and +x/+z so
+    # only the two legs survive, with no skin left at the open faces.
     corner = Part.makeBox((length - thickness) + EPS,
                           width + 2 * EPS,
                           (height - thickness) + EPS)

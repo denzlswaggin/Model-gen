@@ -10,9 +10,8 @@ result back.
 import subprocess
 import os
 
-# Where FreeCAD's own 64-bit interpreter lives. Checked in order:
-# the MODELGEN_FREECAD_PYTHON environment variable first, so a different
-# install needs no edit here, then the usual Windows install locations.
+# FreeCAD's 64-bit interpreter. MODELGEN_FREECAD_PYTHON wins (a different
+# install needs no edit here), then these usual Windows install locations.
 _CANDIDATE_PATHS = [
     r'C:\Program Files\FreeCAD 1.1\bin\python.exe',
     r'C:\Program Files\FreeCAD 1.0\bin\python.exe',
@@ -22,12 +21,10 @@ _CANDIDATE_PATHS = [
 
 
 def find_freecad_python():
-    """
-    The FreeCAD interpreter to run the worker in.
+    """The FreeCAD interpreter to run the worker in.
 
-    Returns the first candidate that exists. Falls back to the newest
-    expected location so the error message names a real path rather than
-    an empty string.
+    Returns the first existing candidate; falls back to the newest expected
+    location so the error message names a real path, not an empty string.
     """
     override = os.environ.get('MODELGEN_FREECAD_PYTHON')
     if override:
@@ -44,43 +41,31 @@ FREECAD_PYTHON = find_freecad_python()
 
 
 def generate_model(part_type, args, drawing=True):
-    """
-    Called directly by LabVIEW through the Python Node.
-    'args' is the list of strings from the Measurements array.
+    """Called by LabVIEW's Python Node; 'args' is the Measurements string list.
 
-    'drawing' turns drawing generation (SVG + DXF) on. It is a third,
-    OPTIONAL parameter, so an existing Python Node wired with two inputs
-    keeps working unchanged and still gets its drawing. Wire a Boolean to
-    it for control: a drawing costs 1 to 5 seconds extra.
+    'drawing' (SVG + DXF) is a third OPTIONAL parameter so a Node wired with
+    two inputs keeps working and still gets its drawing; a drawing costs 1-5 s
+    extra. Get drawing paths via labview_api.query("drawing_paths", part_id) -
+    stdout is reserved for the model path.
 
-    Ask for the drawing paths through labview_api.query("drawing_paths",
-    part_id) - stdout is reserved for the path to the model.
-
-    Returns the model path, or a string starting "ERROR: " that the UI can
-    show as-is.
+    Returns the model path, or a string starting "ERROR: " to show as-is.
     """
     if not os.path.isfile(FREECAD_PYTHON):
         return (f"ERROR: FreeCAD's Python was not found at {FREECAD_PYTHON}. "
                 f"Set the MODELGEN_FREECAD_PYTHON environment variable to "
                 f"its bin\\python.exe.")
 
-    # The script that does the actual modelling.
     worker_script = os.path.join(os.path.dirname(__file__), 'freecad_worker.py')
-
-    # Build the command: freecad_python.exe freecad_worker.py part_type arg1 arg2...
     cmd = [FREECAD_PYTHON, worker_script, str(part_type)] + args
 
-    # The switch travels in the environment rather than as another
-    # argument: sys.argv[2:] is the Measurements array, and coerce_args
-    # would silently ignore anything extra.
+    # Switch travels in the environment, not as an argument: sys.argv[2:] is the
+    # Measurements array and coerce_args would silently ignore anything extra.
     env = dict(os.environ)
     env['MODELGEN_DRAWING'] = '1' if drawing else '0'
 
     try:
-        # Run the separate 64-bit process.
         result = subprocess.run(cmd, capture_output=True, text=True, check=True,
                                 env=env)
-        # The output (the path to the file) goes back to LabVIEW.
         return result.stdout.strip()
 
     except subprocess.CalledProcessError as e:

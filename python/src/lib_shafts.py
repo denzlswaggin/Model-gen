@@ -1,22 +1,15 @@
 """
 Shafts.
 
-Supersedes create_flanged_shaft in lib_fasteners, which is a cylinder
-sitting on a disc. A shaft that is actually used in a machine is defined by the
-features this one has and that one does not: the steps that locate the
-parts riding on it, the fillets in the shoulder corners that stop it
-snapping there, the keyway that transmits the torque, the retaining ring
-groove that holds a bearing on, and the centre holes it was turned
-between.
+Supersedes create_flanged_shaft (a cylinder on a disc): a real shaft has
+locating steps, shoulder fillets that stop it snapping, a torque-carrying
+keyway, a retaining-ring groove, and the centre holes it was turned between.
 
-The body is built as ONE revolved profile rather than a stack of fused
-cylinders. python/CLAUDE.md already prefers this, and here it earns it
-twice over: the shoulder fillets and end chamfers are just arcs and lines
-in the profile, so they cost nothing and cannot land on the wrong edge
-the way a face-referenced fillet operation can.
+Body is ONE revolved profile, not a stack of fused cylinders (per CLAUDE.md):
+shoulder fillets and end chamfers are just arcs/lines in the profile, so they
+cost nothing and cannot land on the wrong edge like a face-referenced fillet.
 
-Axis convention: the shaft lies along +Z with its first step starting at
-z = 0, matching every other part in this project.
+Axis convention: shaft along +Z, first step starting at z = 0.
 """
 
 import math
@@ -25,7 +18,6 @@ import FreeCAD
 import Part
 
 import lib_common
-import standards
 from core_tools import EPS
 
 
@@ -37,9 +29,8 @@ class _Profile:
     """
     Accumulates the half-section of a turned part in the XZ plane.
 
-    Points are (radius, height). Revolving this about Z gives the body,
-    which is why every radius must be >= 0 and the wire has to return to
-    the axis at both ends to close.
+    Points are (radius, height); revolved about Z. Every radius must be >= 0
+    and the wire must return to the axis at both ends to close.
     """
 
     def __init__(self):
@@ -59,9 +50,8 @@ class _Profile:
         """
         Circular arc from the current point, about the given centre.
 
-        The midpoint is placed by bisecting the two radial directions
-        rather than by angle, which keeps it correct regardless of which
-        way round the corner turns.
+        Midpoint placed by bisecting the two radial directions (not by angle),
+        so it stays correct whichever way the corner turns.
         """
         target = FreeCAD.Vector(radius, 0, height)
         centre = FreeCAD.Vector(centre_radius, 0, centre_height)
@@ -70,7 +60,7 @@ class _Profile:
         second = target - centre
         bisector = first + second
         if bisector.Length < 1e-9:
-            # Half turn: the bisector degenerates, so step off the chord.
+            # Half turn: bisector degenerates, so step off the chord.
             bisector = FreeCAD.Vector(-first.z, 0, first.x)
         middle = centre + bisector.normalize() * first.Length
 
@@ -87,16 +77,12 @@ class _Profile:
 
 def _shaft_body(steps, transition_style, transition_size, end_chamfer):
     """
-    Revolved body of the shaft.
+    Revolved body of the shaft. 'steps' is [(diameter, length), ...] from z=0.
 
-    'steps' is [(diameter, length), ...] from z = 0 upward.
-
-    Every change of diameter gets a relief, because a square internal
-    corner on a rotating shaft is where it fails: the stress
-    concentration at a sharp shoulder is what breaks shafts in practice,
-    not the nominal torque. A fillet is the real answer; a chamfer is
-    offered because some shoulders have to seat a bearing inner race
-    squarely and a fillet would hold it off the shoulder.
+    Every change of diameter gets a relief: a square internal corner on a
+    rotating shaft is a stress concentration that breaks shafts in practice.
+    Fillet is the real answer; chamfer is offered because some shoulders must
+    seat a bearing inner race squarely, which a fillet would hold off.
     """
     radii = [diameter / 2.0 for diameter, _ in steps]
     lengths = [length for _, length in steps]
@@ -119,8 +105,7 @@ def _shaft_body(steps, transition_style, transition_size, end_chamfer):
             continue
 
         if following < here:
-            # Stepping DOWN. The corner sits at (following, height) with
-            # material below and outside it.
+            # Stepping DOWN: corner at (following, height), material below/outside.
             profile.line_to(here, height)
             profile.line_to(following + relief, height)
             if transition_style == 'fillet':
@@ -129,8 +114,7 @@ def _shaft_body(steps, transition_style, transition_size, end_chamfer):
             else:
                 profile.line_to(following, height + relief)
         else:
-            # Stepping UP: the same corner mirrored, on the underside of
-            # the larger step.
+            # Stepping UP: the same corner mirrored under the larger step.
             profile.line_to(here, height - relief)
             if transition_style == 'fillet':
                 profile.arc_to(here + relief, height,
@@ -156,14 +140,10 @@ def _keyway_tool(shaft_diameter, width, depth, length, centre_height):
     """
     Round-ended keyway milled into the shaft SURFACE.
 
-    Note this is not lib_common.keyway_tool, which cuts the mating slot in
-    a hub. The depths differ and are easy to confuse: DIN 6885 gives t1
-    into the shaft and t2 into the bore, and they are not the same number
-    - a 25 mm shaft takes 4.0 into the shaft and 3.3 into the hub.
-
-    Round ended because that is the shape a slot drill leaves, which is
-    how a keyway in the middle of a shaft is actually cut. It falls out
-    of obround_slot_tool for free.
+    NOT lib_common.keyway_tool (which cuts the mating hub slot). Depths differ
+    and are easy to confuse: DIN 6885 t1 into the shaft vs t2 into the bore
+    (a 25 mm shaft takes 4.0 into the shaft, 3.3 into the hub). Round-ended is
+    the slot-drill shape, and falls out of obround_slot_tool for free.
     """
     radius = shaft_diameter / 2.0
     return lib_common.obround_slot_tool(
@@ -191,14 +171,12 @@ def _centre_hole_tool(pilot_diameter, height, upward):
     """
     DIN 332 centre hole - the 60 degree cone a shaft is turned between.
 
-    Present on essentially every turned shaft, because it is how the part
-    was held while it was made and how it is re-held if it ever needs
-    regrinding. Modelled as the 60 degree countersink plus its pilot
-    drill.
+    On essentially every turned shaft: it's how the part was held while made
+    and re-held for regrinding. Modelled as the countersink plus pilot drill.
     """
     direction = FreeCAD.Vector(0, 0, 1 if upward else -1)
     countersink_radius = 1.06 * pilot_diameter
-    # 60 degrees included means a half angle of 30 from the axis.
+    # 60 deg included = 30 deg half angle from the axis.
     countersink_depth = countersink_radius / math.tan(math.radians(30))
     pilot_depth = countersink_depth + pilot_diameter
 
@@ -227,9 +205,9 @@ def create_stepped_shaft(steps, transition_style='fillet', transition_size=1.0,
     retaining_groove - None, or dict(step, groove_diameter, groove_width)
     centre_holes     - DIN 332 centres in both ends
 
-    keyway and retaining_groove normally arrive already filled in from
-    the standards tables via standards.derive_stepped_shaft; the raw
-    dimensions stay available so the function can be driven directly.
+    keyway/retaining_groove normally arrive filled in from the standards tables
+    via standards.derive_stepped_shaft; raw dimensions stay available so the
+    function can be driven directly.
     """
     if not steps:
         raise ValueError("A shaft needs at least one step")
@@ -268,8 +246,7 @@ def create_stepped_shaft(steps, transition_style='fillet', transition_size=1.0,
             raise ValueError(f"Keyway names step {index + 1}, which does not exist")
         diameter, length = steps[index]
         cut_length = keyway['length']
-        # Kept clear of both shoulders so the slot drill does not run
-        # into the fillet radius at either end of the step.
+        # Kept clear of both shoulders so the slot drill misses the fillets.
         usable = length - 2.0 * transition_size
         if cut_length > usable:
             raise ValueError(
@@ -287,8 +264,8 @@ def create_stepped_shaft(steps, transition_style='fillet', transition_size=1.0,
                 f"Retaining groove names step {index + 1}, which does not exist")
         diameter, length = steps[index]
         width = retaining_groove['groove_width']
-        # Sat near the top of its step, which is where a ring goes to
-        # retain a bearing seated down against the shoulder below it.
+        # Near the top of its step: where a ring retains a bearing seated
+        # against the shoulder below it.
         centre = starts[index] + length - 2.0 * width
         if centre - width / 2.0 <= starts[index] + transition_size:
             raise ValueError(
