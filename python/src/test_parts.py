@@ -2585,6 +2585,74 @@ def test_async_generation_control_is_stateless():
                 os.remove(path)
 
 
+def test_save_model_copies_to_a_chosen_name():
+    """save_model copies the working output/ files to a folder and base name the
+    user picked - STEP/STL always, drawings only when present, overwriting - and
+    stays FreeCAD-free (plain file copy). Uses a probe part id so it touches no
+    real generated file."""
+    import labview_api
+    import paths
+
+    part = 'zzz_save_probe'
+    sources = {
+        'step': paths.output(f"model_{part}.step"),
+        'stl': paths.output(f"model_{part}.stl"),
+        'svg': paths.output(f"drawing_{part}.svg"),
+        'dxf': paths.output(f"drawing_{part}.dxf"),
+    }
+    dest_dir = paths.output(f"{part}_saved")
+    base = os.path.join(dest_dir, 'MyPart')
+    made = []
+
+    # save_model validates the id through parts_catalog; register the probe so
+    # the call reaches the copy logic instead of raising on an unknown part.
+    parts_catalog.CATALOG[part] = {'params': [], 'factory': 'x.y', 'drawing': True}
+    try:
+        # Nothing generated yet -> refuses rather than writing an empty save.
+        if not labview_api.query('save_model', part, base).startswith('ERROR'):
+            raise AssertionError("save with no generated file should error")
+
+        # STEP + STL present, no drawings: exactly those two land, named MyPart.*.
+        for ext in ('step', 'stl'):
+            with open(sources[ext], 'w', encoding='utf-8') as handle:
+                handle.write(ext)
+            made.append(sources[ext])
+        rows = labview_api.query('save_model', part, base + '.step')  # extension stripped
+        labels = [r.split('\t')[0] for r in rows.split('\n')]
+        if labels != ['STEP', 'STL']:
+            raise AssertionError(f"expected STEP+STL only, got {labels!r}")
+        for ext in ('step', 'stl'):
+            made.append(base + '.' + ext)
+            if not os.path.isfile(base + '.' + ext):
+                raise AssertionError(f"{ext} not saved to {base}.{ext}")
+        if os.path.isfile(base + '.svg'):
+            raise AssertionError("saved a drawing that was never generated")
+
+        # Add drawings -> they now ride along, overwriting the earlier save.
+        for ext in ('svg', 'dxf'):
+            with open(sources[ext], 'w', encoding='utf-8') as handle:
+                handle.write(ext)
+            made.append(sources[ext])
+        rows = labview_api.query('save_model', part, base)
+        if [r.split('\t')[0] for r in rows.split('\n')] != ['STEP', 'STL', 'SVG', 'DXF']:
+            raise AssertionError(f"drawings present should be saved too: {rows!r}")
+        for ext in ('svg', 'dxf'):
+            made.append(base + '.' + ext)
+            if not os.path.isfile(base + '.' + ext):
+                raise AssertionError(f"{ext} not saved")
+
+        # Empty destination is a caught user error, not a crash.
+        if not labview_api.query('save_model', part, '   ').startswith('ERROR'):
+            raise AssertionError("empty destination should error")
+    finally:
+        parts_catalog.CATALOG.pop(part, None)
+        for path in made:
+            if os.path.isfile(path):
+                os.remove(path)
+        if os.path.isdir(dest_dir):
+            os.rmdir(dest_dir)
+
+
 def test_every_drawing_part_actually_draws():
     """
     Every part flagged 'drawing' must produce both files. The flag was
@@ -4909,6 +4977,7 @@ CATALOG_TESTS = [
     test_drawing_view_url_points_at_the_sheet,
     test_labview_api_front_panel_extras,
     test_async_generation_control_is_stateless,
+    test_save_model_copies_to_a_chosen_name,
     test_mass_needs_a_known_material,
     test_keyed_parts_state_their_keyway,
     test_solid_shafts_are_not_sectioned,

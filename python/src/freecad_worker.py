@@ -94,6 +94,17 @@ if __name__ == '__main__':
                 print(f"WARNING: drawing export failed: "
                       f"{type(drawing_error).__name__}: {drawing_error}",
                       file=sys.stderr)
+        else:
+            # No drawing this run: delete any sheet a previous run left, so a
+            # later "Save As" (labview_api.save_model) can't copy a stale drawing
+            # as if it belonged to this model. Existence then tracks the toggle.
+            for ext in ('svg', 'dxf'):
+                stale = paths.output(f"drawing_{part_type}.{ext}")
+                if os.path.isfile(stale):
+                    try:
+                        os.remove(stale)
+                    except OSError:
+                        pass
 
         # The bridge reads the model path from this stdout line.
         _report(part_type, 'done', output_file, 1.0)

@@ -17,6 +17,7 @@ inside LabVIEW's own Python 3.11 session with no external process.
 import os
 import sys
 import json
+import shutil
 import pathlib
 import urllib.parse
 
@@ -202,6 +203,7 @@ def query(function, arg1='', arg2=''):
         'model_info': lambda: model_info(arg1),
         'poll_generation': lambda: poll_generation(arg1),
         'cancel_generation': lambda: cancel_generation(arg1),
+        'save_model': lambda: save_model(arg1, arg2),
         'part_count': lambda: str(part_count()),
         'catalog_version': lambda: str(catalog_version()),
     }
@@ -271,6 +273,74 @@ def output_paths(part_id):
     else:
         svg = dxf = ''
     return _table([(stl, step, svg, dxf)])
+
+
+# Extensions save_model recognises on the Save-As path, so a base name typed
+# with one ("pulley.step") is not treated as literally part of the name and
+# every format still lands as <base>.<ext>.
+_SAVE_EXTS = ('.step', '.stp', '.stl', '.svg', '.dxf')
+
+
+def _save_base(destination):
+    """The destination path without a trailing model/drawing extension, so all
+    formats share one base name. Only OUR extensions are stripped - a name like
+    'gear_v1.2' keeps its dot."""
+    root, ext = os.path.splitext(destination)
+    return root if ext.lower() in _SAVE_EXTS else destination
+
+
+def save_model(part_id, destination):
+    """
+    Copy the last generated files for a part out of the working output/ folder
+    to where the user chose, under the name they chose. Returns the saved files
+    as 'label<TAB>path' rows, or an 'ERROR: ...' string LabVIEW shows as-is.
+
+    'destination' is the Save-As file-path control's value: a folder plus a base
+    name, with or without an extension. Every format is written as <base>.<ext>,
+    overwriting silently. STEP and STL always; the SVG and DXF drawings only when
+    they exist - and the worker deletes the sheet on a no-drawing run, so 'exists'
+    means 'this model's Include-drawing was on', matching the front-panel toggle.
+
+    FreeCAD-free: this is plain file copying, so it runs in LabVIEW's own session
+    like every other query. Generate the part first - there is nothing to copy
+    until the worker has written into output/.
+    """
+    destination = destination.strip().strip('"')
+    if not destination:
+        return 'ERROR: no destination chosen'
+    # Validate the id the same way the other queries do, so a wiring typo fails
+    # here rather than silently saving nothing.
+    parts_catalog.get_part(part_id)
+
+    base = _save_base(destination)
+    parent = os.path.dirname(base)
+    if parent and not os.path.isdir(parent):
+        try:
+            os.makedirs(parent)
+        except OSError as error:
+            return f"ERROR: could not create folder {parent}: {error}"
+
+    jobs = [
+        ('STEP', paths.output(f"model_{part_id}.step"), base + '.step'),
+        ('STL', paths.output(f"model_{part_id}.stl"), base + '.stl'),
+        ('SVG', paths.output(f"drawing_{part_id}.svg"), base + '.svg'),
+        ('DXF', paths.output(f"drawing_{part_id}.dxf"), base + '.dxf'),
+    ]
+    # No STEP and no STL means the part was never generated - refuse loudly
+    # rather than write an empty save.
+    if not os.path.isfile(jobs[0][1]) and not os.path.isfile(jobs[1][1]):
+        return f"ERROR: nothing to save - generate {part_id} first"
+
+    saved = []
+    for label, source, target in jobs:
+        if not os.path.isfile(source):
+            continue          # STL absent, or drawings were not generated
+        try:
+            shutil.copyfile(source, target)
+        except OSError as error:
+            return f"ERROR: could not write {target}: {error}"
+        saved.append((label, target))
+    return _table(saved)
 
 
 def model_info(part_id):
