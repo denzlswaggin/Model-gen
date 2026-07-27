@@ -40,7 +40,6 @@ builds/
 .claude/settings.local.json
 # Scratch git worktrees - full checkouts of the repo, never commit these.
 .claude/worktrees/
-
 # --- OS ---------------------------------------------------------------
 Thumbs.db
 desktop.ini
