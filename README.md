@@ -5,30 +5,29 @@ numbers. Pick a part, type its dimensions, and a FreeCAD backend builds the 3D s
 dimensioned 2D drawing — gears to ISO 53 involutes, sprockets to ISO 606, bearings to DIN 625,
 keyways to DIN 6885.
 
-![The application generating a timing belt pulley](docs/panel_pulley_20t.png)
+![The application generating a roller chain sprocket](docs/panel_sprocket_32t.png)
 
-*A 20-tooth HTD5M timing belt pulley, built from the seven values on the left. The parameter guide,
-the defaults and the validation all come from the catalog entry, not the front panel.*
+*A 32-tooth duplex 08B chain sprocket, built from the six values on the left. The parameter guide,
+the defaults and the validation all come from the catalog entry, not the front panel. **Save As**
+writes the model wherever you want under your own name; **Include drawing** decides whether the 2D
+sheet is generated alongside it.*
 
 ## From a few numbers to real output
 
-Every part generates a 3D model (STL for the preview, STEP for downstream use) and a full A4
-engineering drawing:
+Every part generates a 3D model (STL for the preview, STEP for downstream use) and — when
+**Include drawing** is on — a full A4 engineering drawing:
 
-![Generated drawing of the pulley](docs/drawing_pulley_20t.png)
+![Generated drawing of the sprocket](docs/drawing_sprocket_32t.png)
 
-*The sheet for that pulley — a hatched section, a cutting-data table, an isometric and an ISO 7200
-title block, all computed from the same seven numbers.*
+*The sheet for that sprocket — a hatched section, an ISO 606 cutting-data table, an isometric and an
+ISO 7200 title block, all computed from the same six numbers. The STEP export drops straight into any
+CAD or CAM package.*
 
-The STEP export drops straight into any CAD or CAM package:
+Change the numbers and the whole chain follows — here the same catalog entry as a 19-tooth simplex
+sprocket:
 
-![The STEP export opened in another CAD package](docs/step_in_cad.png)
-
-Change the numbers and the whole chain follows — here the same catalog entry as a 16-tooth,
-single-flange pulley:
-
-![16-tooth pulley front panel](docs/panel_pulley_16t.png)
-![16-tooth pulley drawing](docs/drawing_pulley_16t.png)
+![19-tooth sprocket front panel](docs/panel_sprocket_19t.png)
+![19-tooth sprocket drawing](docs/drawing_sprocket_19t.png)
 
 ## Features
 
@@ -39,7 +38,9 @@ single-flange pulley:
 - **Designation-driven** — pick `08B`, `HTD5M` or `6205` and every dimension follows from the
   standard instead of typing twenty numbers.
 - **2D drawings** as SVG and DXF: three views, hatched sections, ISO 286 fits, surface finish, GD&T
-  runout, cutting-data tables and an ISO 7200 title block.
+  runout, cutting-data tables and an ISO 7200 title block — toggled per run with **Include drawing**.
+- **Save anywhere, name it yourself** — **Save As** copies the finished STEP and STL (and the drawing,
+  when one was made) to whatever folder and filename you pick.
 - **Validation before generation** — the code that builds the part checks your input first, so a bore
   that would break through the tooth roots is refused with a sentence, not a traceback.
 - **Adding a part needs no LabVIEW edit** — one geometry function plus one catalog entry, and it
@@ -97,10 +98,12 @@ Each part is one entry. Optional hooks add capability without touching shared co
 
 1. Open `Model gen.lvproj` in LabVIEW and run `Main.vi`.
 2. Pick a **Category**, then a **Part** — the parameter guide fills in with sensible defaults.
-3. Edit the **Measurements** and press **Generate**.
+3. Edit the **Measurements**, set **Include drawing** as you like, and press **Generate**.
+4. Press **Save As** to write the model out under your own name and location.
 
-The model appears in the 3D preview and everything is written to `python/output/`. FreeCAD is found
-automatically; if yours lives elsewhere, point `MODELGEN_FREECAD_PYTHON` at its `bin\python.exe`.
+The model appears in the 3D preview and everything is written to `python/output/` as scratch; **Save
+As** is what copies it somewhere permanent. FreeCAD is found automatically; if yours lives elsewhere,
+point `MODELGEN_FREECAD_PYTHON` at its `bin\python.exe`.
 
 ```
 python/src/      every .py, plus the drawing template
@@ -118,7 +121,7 @@ the claim.
 "C:\Program Files\FreeCAD 1.1\bin\python.exe" python\src\test_parts.py
 ```
 
-115 checks over the standards tables, catalog wiring, every part's geometry and every drawing. Run
+118 checks over the standards tables, catalog wiring, every part's geometry and every drawing. Run
 the same file under **plain CPython** and the geometry checks skip while the UI half still loads —
 which is what lets it run inside LabVIEW.
 
