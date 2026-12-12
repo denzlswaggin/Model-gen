@@ -142,22 +142,32 @@ impl SpurGearParams {
     /// None when there is no room. Skipping is deliberate: the hole count is a
     /// convenience, and refusing a valid gear over it is the wrong trade.
     fn lightening_hole_ring(&self, geometry: &GearGeometry) -> Option<(f64, f64)> {
-        if self.lightening_holes < 1 {
-            return None;
-        }
-        let inner = self.hub_diameter.max(self.bore_diameter) / 2.0;
-        // Leave a rim of one module under the tooth roots.
-        let outer = geometry.root_radius - self.module;
-        let web = outer - inner;
-        if web < 3.0 * self.module {
-            return None;
-        }
-        let pitch_radius = (inner + outer) / 2.0;
-        let by_web = web * 0.55;
-        let by_spacing = 2.0 * pitch_radius * (std::f64::consts::PI / self.lightening_holes as f64).sin() * 0.6;
-        let hole_diameter = by_web.min(by_spacing);
-        (hole_diameter >= self.module).then_some((2.0 * pitch_radius, hole_diameter))
+        lightening_hole_ring(geometry, self.module, self.bore_diameter, self.hub_diameter, self.lightening_holes)
     }
+}
+
+pub(crate) fn lightening_hole_ring(
+    geometry: &GearGeometry,
+    module: f64,
+    bore_diameter: f64,
+    hub_diameter: f64,
+    count: u32,
+) -> Option<(f64, f64)> {
+    if count < 1 {
+        return None;
+    }
+    let inner = hub_diameter.max(bore_diameter) / 2.0;
+    // Leave a rim of one module under the tooth roots.
+    let outer = geometry.root_radius - module;
+    let web = outer - inner;
+    if web < 3.0 * module {
+        return None;
+    }
+    let pitch_radius = (inner + outer) / 2.0;
+    let by_web = web * 0.55;
+    let by_spacing = 2.0 * pitch_radius * (std::f64::consts::PI / count as f64).sin() * 0.6;
+    let hole_diameter = by_web.min(by_spacing);
+    (hole_diameter >= module).then_some((2.0 * pitch_radius, hole_diameter))
 }
 
 /// Points along one involute flank from `start_radius` out to `end_radius`,
@@ -238,6 +248,27 @@ fn fillet_centreline_crossing(centre: DVec2, radius: f64, angle: f64) -> Option<
 }
 
 fn outline(geometry: &GearGeometry, module: f64) -> Result<Outline, PartError> {
+    outline_placed(geometry, module, 0.0, 0.0)
+}
+
+/// The gear outline turned by `turn` about the axis and lifted to height `z`.
+pub(crate) fn outline_placed(geometry: &GearGeometry, module: f64, turn: f64, z: f64) -> Result<Outline, PartError> {
+    outline_mapped(geometry, module, geometry.teeth, &|radius, angle| DVec2::new(radius * angle.cos(), radius * angle.sin()), turn, z)
+}
+
+/// The outline with every point passed through `map` on its way to the
+/// kernel, given as (radius, angle) about the gear's axis. `teeth` teeth are
+/// drawn at the geometry's own angular pitch, so a map that stretches angle
+/// can lay a virtual gear's tooth form round a different pitch circle, which
+/// is how a bevel gear's sections are made.
+pub(crate) fn outline_mapped(
+    geometry: &GearGeometry,
+    module: f64,
+    teeth: u32,
+    map: &dyn Fn(f64, f64) -> DVec2,
+    turn: f64,
+    z: f64,
+) -> Result<Outline, PartError> {
     let tip_radius = geometry.tip_radius;
     let root_radius = geometry.root_radius;
     let pitch = geometry.angular_pitch;
@@ -291,33 +322,37 @@ fn outline(geometry: &GearGeometry, module: f64) -> Result<Outline, PartError> {
     let flank_foot = left_flank[0];
     let flank_tip = left_flank[left_flank.len() - 1];
 
-    let mut outline = Outline::default();
-    for tooth in 0..geometry.teeth {
+    let mut outline = Outline::placed(turn, z);
+    for tooth in 0..teeth {
         let offset = tooth as f64 * pitch;
-        let place = |point: DVec2| rotate(point, offset);
+        let place = |point: DVec2| map(point.length(), polar_angle(point) + offset);
         let placed = |points: &[DVec2]| points.iter().map(|p| place(*p)).collect::<Vec<_>>();
+        // An arc about a centre, by its two ends and the point midway round.
+        let arc = |outline: &mut Outline, start: DVec2, end: DVec2, centre: DVec2, radius: f64| {
+            outline.arc(place(start), place(geom::arc_middle(start, end, centre, radius)), place(end));
+        };
 
         // Right fillet, root circle up to the flank.
         if let Some(fillet) = &fillet {
-            outline.arc_about(place(right_root_contact), place(mirror_x(flank_foot)), place(mirror_x(fillet.centre)), fillet.radius);
+            arc(&mut outline, right_root_contact, mirror_x(flank_foot), mirror_x(fillet.centre), fillet.radius);
         }
         // Right flank, root to tip.
         outline.spline(&placed(&right_flank));
         // Tip arc, across the top through the centreline.
-        outline.arc(place(mirror_x(flank_tip)), place(DVec2::new(tip_radius, 0.0)), place(flank_tip));
+        outline.arc(place(mirror_x(flank_tip)), map(tip_radius, offset), place(flank_tip));
         // Left flank, tip back down to the root.
         outline.spline(&placed(&left_flank_down));
         // Left fillet, back down onto the root circle.
         if let Some(fillet) = &fillet {
-            outline.arc_about(place(flank_foot), place(left_root_contact), place(fillet.centre), fillet.radius);
+            arc(&mut outline, flank_foot, left_root_contact, fillet.centre, fillet.radius);
         }
         // Root arc across the gap to the next tooth. Skipped on a full fillet
         // root, where the two fillets already meet on the gap centreline.
         if has_root_arc {
             outline.arc(
                 place(left_root_contact),
-                rotate(DVec2::new(root_radius, 0.0), offset + pitch / 2.0),
-                rotate(right_root_contact, offset + pitch),
+                map(root_radius, offset + pitch / 2.0),
+                map(right_root_contact.length(), polar_angle(right_root_contact) + offset + pitch),
             );
         }
     }
