@@ -1,2 +1,14 @@
+pub mod bearing;
+pub mod brackets;
+pub mod enclosures;
+pub mod fasteners;
+pub mod fittings;
+pub mod flanges;
+pub mod gears;
+pub mod hardware;
+pub mod helical_gear;
+pub mod pulleys;
+pub mod shafts;
 pub mod sprocket;
 pub mod spur_gear;
+pub mod worm;
