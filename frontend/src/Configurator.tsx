@@ -15,8 +15,12 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 
 function stepOf(spec: ParamSpec): number {
   if (spec.type === "integer") return 1;
-  if (spec.unit === "mm" && spec.key !== "module") return 1;
-  return spec.unit === "deg" ? 0.5 : spec.key === "module" ? 0.25 : 0.1;
+  if (spec.unit === "mm" && !spec.key.endsWith("module")) {
+    // Small dimensions (an undercut, a chamfer) need a finer step than a bore.
+    const size = Number(spec.default);
+    return size > 0 && size < 1 ? 0.05 : size > 0 && size < 5 ? 0.25 : 1;
+  }
+  return spec.unit === "deg" ? 0.5 : spec.key.endsWith("module") ? 0.25 : 0.1;
 }
 
 function Field({ spec, value, onChange }: { spec: ParamSpec; value: number | string; onChange: (v: number | string) => void }) {
@@ -179,7 +183,7 @@ export function Configurator({ spec }: { spec: PartSpec }) {
               {figures.map((f) => (
                 <div key={f.label}>
                   <dt>{f.label}</dt>
-                  <dd className="mono">{f.value.toFixed(2)}<span> {f.unit}</span></dd>
+                  <dd className="mono">{f.unit ? f.value.toFixed(2) : String(f.value)}<span> {f.unit}</span></dd>
                 </div>
               ))}
             </dl>

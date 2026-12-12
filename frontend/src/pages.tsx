@@ -20,7 +20,7 @@ export function Home({ scrollToSteps = false }: { scrollToSteps?: boolean }) {
         <div>
           <div className="eyebrow">Parametric parts · ISO and DIN</div>
           <h1 className="display">Snap out the <span className="blue">part</span> you need.</h1>
-          <p className="lead">Gears and sprockets today, more on the way. Choose a part, set its size, and download the 3D model.</p>
+          <p className="lead">Gears, pulleys, fasteners, shafts, brackets and enclosures. Choose a part, set its size, and download the 3D model.</p>
           <div className="actions">
             <a className="button big" href="#/parts">Browse the parts</a>
             <a className="button big ghost" href="#/pricing">See pricing</a>
@@ -89,7 +89,7 @@ export function Parts() {
               <span className="eyebrow blue">Frame {frame.letter}</span>
               <h2 className="display">{frame.title}</h2>
             </div>
-            <Frame parts={frame.parts.map((part, i) => ({ part, code: `${frame.letter}${i + 1}` }))} />
+            <Frame parts={frame.parts.map((part, i) => ({ part, code: `${frame.letter}${i + 1}` }))} columns={frame.parts.length % 5 === 0 ? 5 : 4} />
           </div>
         ))}
       </section>
