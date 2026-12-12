@@ -1,0 +1,21 @@
+[package]
+name = "modelgen-backend"
+version = "0.1.0"
+edition = "2021"
+description = "Parametric mechanical parts as a service: validation, B-rep geometry and STEP/STL export."
+license = "MIT"
+
+[dependencies]
+# Same geometry kernel FreeCAD uses, linked in-process: no interpreter and no
+# subprocess per part. The git source carries OCCT as a submodule ("builtin").
+opencascade = { git = "https://github.com/bschwind/opencascade-rs" }
+glam = "0.24"
+axum = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
